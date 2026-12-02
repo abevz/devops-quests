@@ -1,5 +1,8 @@
 # Development and delivery
 
+Start here for fast codebase orientation and targeted test selection:
+[docs/CODE-MAP.md](docs/CODE-MAP.md).
+
 For every quest-editing task, follow [docs/quest-authoring.md](docs/quest-authoring.md)
 and cite the relevant principle numbers in the PR.
 
