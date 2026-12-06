@@ -550,6 +550,94 @@ class Store:
                     condition=condition,
                 )
 
+    def user_stats(self, user_id):
+        with self.connect() as db:
+            db.execute("PRAGMA query_only=ON")
+            db.execute("BEGIN")
+            progress = {
+                row["level"]: row
+                for row in db.execute(
+                    "SELECT level,score,seconds,hints FROM progress WHERE user_id=? ORDER BY level",
+                    (user_id,),
+                )
+            }
+            attempts, exam_attempts, exam_passed = db.execute(
+                """SELECT count(*), count(CASE WHEN mode='exam' THEN 1 END),
+                          count(CASE WHEN mode='exam' AND status='passed' THEN 1 END)
+                   FROM runs WHERE user_id=?""",
+                (user_id,),
+            ).fetchone()
+            runs = {
+                row["level"]: row
+                for row in db.execute(
+                    """SELECT level,count(*) AS attempts,max(hints) AS hints,max(resets) AS resets
+                       FROM runs WHERE user_id=? GROUP BY level""",
+                    (user_id,),
+                )
+            }
+            checks = {
+                row["level"]: (row["check_runs"], row["check_failures"])
+                for row in db.execute(
+                    """SELECT level,count(*) AS check_runs,
+                              count(CASE WHEN kind='check_fail' THEN 1 END) AS check_failures
+                       FROM quest_events WHERE user_id=? AND kind IN ('check_pass','check_fail')
+                       GROUP BY level""",
+                    (user_id,),
+                )
+            }
+
+        review = []
+        for level in progress.keys() | runs.keys():
+            best = progress.get(level)
+            history = runs.get(level)
+            count = history["attempts"] if history else 0
+            resets = (history["resets"] or 0) if history else 0
+            hints = best["hints"] if best else (history["hints"] or 0)
+            check_runs, check_failures = checks.get(level, (0, 0))
+            if best and not (hints or check_failures or resets or count > 1):
+                continue
+            review.append(
+                {
+                    "level": level,
+                    "status": "passed" if best else "attempted",
+                    "attempts": count,
+                    "hints": hints,
+                    "resets": resets,
+                    "check_runs": check_runs,
+                    "check_failures": check_failures,
+                    "best_seconds": round(best["seconds"])
+                    if best and best["seconds"] is not None
+                    else None,
+                }
+            )
+        review.sort(
+            key=lambda row: (
+                row["status"] == "passed",
+                -row["hints"],
+                -row["check_failures"],
+                -row["resets"],
+                -row["attempts"],
+                row["level"],
+            )
+        )
+        durations = [
+            row["seconds"] for row in progress.values() if row["seconds"] is not None
+        ]
+        return {
+            "summary": {
+                "passed": len(progress),
+                "no_hint_passes": sum(row["hints"] == 0 for row in progress.values()),
+                "total_score": sum(row["score"] for row in progress.values()),
+                "attempts": attempts,
+                "exam_attempts": exam_attempts,
+                "exam_passed": exam_passed,
+                "median_seconds": round(median(durations)) if durations else None,
+                "check_runs": sum(total for total, _ in checks.values()),
+                "check_failures": sum(failures for _, failures in checks.values()),
+            },
+            "review": review[:8],
+        }
+
     def quest_metrics(self):
         with self.connect() as db:
             db.execute("BEGIN")

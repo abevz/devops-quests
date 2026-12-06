@@ -166,6 +166,7 @@ def make_app(
             "locale.mjs",
             "score-preview.mjs",
             "metrics.mjs",
+            "profile-stats.mjs",
             "diagrams.mjs",
             "vendor/terminal.js",
             "vendor/markdown.js",
@@ -455,6 +456,10 @@ def make_app(
         rows = await asyncio.to_thread(store.users, request["session"])
         return web.json_response({"users": rows})
 
+    async def profile_stats(request):
+        user_id = request["session"]["user_id"]
+        return web.json_response(await asyncio.to_thread(store.user_stats, user_id))
+
     async def metrics(request):
         if not request["session"]["admin"]:
             raise PermissionError("error.admin")
@@ -538,6 +543,7 @@ def make_app(
         ("users", "POST", add_user),
         ("users", "GET", users),
         ("admin/metrics", "GET", metrics),
+        ("profile/stats", "GET", profile_stats),
         ("users/reset", "POST", reset_password),
         ("users/enabled", "POST", enabled),
         ("password", "POST", password),
