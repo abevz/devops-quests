@@ -22,7 +22,7 @@ spec:
       containers:
       - name: worker
         image: signalrail-missing:0.0.0
-        imagePullPolicy: Never
+        imagePullPolicy: Always
         command:
         - sh
         - -c

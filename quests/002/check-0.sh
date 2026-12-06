@@ -32,8 +32,8 @@ fi
 set -e
 n=3
 host="app${n}-${DQ_NAMESPACE#dq-}"
-result=$(ssh -n -o BatchMode=yes -o ConnectTimeout=3 -p 2222 "root@$host" 'value=$(cat /srv/site/message 2>/dev/null || true); mode=$(stat -c %a /srv/site/message 2>/dev/null || true); if test "$value" = north-ready; then printf "content-ok\n"; fi; if test "$mode" = 644; then printf "mode-ok\n"; fi' 2>/dev/null || true)
-if ! grep -Fxq content-ok <<<"$result"; then printf '%s\n' "$host /srv/site/message = north-ready: ✗ [DQ:content_$n]"; exit 1; fi
+result=$(ssh -n -o BatchMode=yes -o ConnectTimeout=3 -p 2222 "root@$host" 'value=$(cat /srv/site/message 2>/dev/null || true); mode=$(stat -c %a /srv/site/message 2>/dev/null || true); if test "$value" = standby; then printf "content-ok\n"; fi; if test "$mode" = 644; then printf "mode-ok\n"; fi' 2>/dev/null || true)
+if ! grep -Fxq content-ok <<<"$result"; then printf '%s\n' "$host /srv/site/message = standby: ✗ [DQ:content_$n]"; exit 1; fi
 )
 dq_condition_rc=$?
 if [ "$dq_condition_rc" -ne 0 ]; then
@@ -73,7 +73,7 @@ fi
 set -e
 n=3
 host="app${n}-${DQ_NAMESPACE#dq-}"
-result=$(ssh -n -o BatchMode=yes -o ConnectTimeout=3 -p 2222 "root@$host" 'value=$(cat /srv/site/message 2>/dev/null || true); mode=$(stat -c %a /srv/site/message 2>/dev/null || true); if test "$value" = north-ready; then printf "content-ok\n"; fi; if test "$mode" = 644; then printf "mode-ok\n"; fi' 2>/dev/null || true)
+result=$(ssh -n -o BatchMode=yes -o ConnectTimeout=3 -p 2222 "root@$host" 'value=$(cat /srv/site/message 2>/dev/null || true); mode=$(stat -c %a /srv/site/message 2>/dev/null || true); if test "$value" = standby; then printf "content-ok\n"; fi; if test "$mode" = 644; then printf "mode-ok\n"; fi' 2>/dev/null || true)
 if ! grep -Fxq mode-ok <<<"$result"; then printf '%s\n' "$host /srv/site/message mode = 644: ✗ [DQ:mode_$n]"; exit 1; fi
 )
 dq_condition_rc=$?

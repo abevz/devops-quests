@@ -43,7 +43,7 @@ spec:
         command:
         - sh
         - -c
-        - if [ "$ROUTE" != north ]; then echo "route must equal north" >&2; exit 3; fi; exec sleep 3600
+        - required=north; if [ "$ROUTE" != "$required" ]; then printf 'route must equal %s\n' "$required" >&2; exit 3; fi; exec sleep 3600
         resources:
           requests:
             cpu: 10m
@@ -69,3 +69,4 @@ from pathlib import Path
 p=Path(sys.argv[1]);p.write_text(p.read_text().replace('__DQ_APP_IMAGE__',os.environ['DQ_APP_IMAGE']))
 DQ_IMAGE
 kubectl apply -f worker.yaml
+rm worker.yaml
