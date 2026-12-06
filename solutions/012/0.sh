@@ -8,7 +8,7 @@ cat > rollout.yml <<'DQ_ASSET'
   - name: Record the managed platform
     ansible.builtin.copy:
       dest: /srv/site/facts.json
-      content: '{{ {"family": ansible_facts.os_family, "architecture": ansible_facts.architecture}
+      content: '{{ {"hostname": ansible_facts.hostname, "family": ansible_facts.os_family, "architecture": ansible_facts.architecture}
         | to_json }}
 
         '

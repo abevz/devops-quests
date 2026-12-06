@@ -258,7 +258,7 @@ async def test_engine_stage_reset_exam_and_real_failure_semantics(profile):
     run = engine.hint(run)
     assert run["hints"] == 1
     run = await engine.poll(run, True)
-    assert run["status"] == "active" and run["goals"] == [False]
+    assert run["status"] == "active" and run["goals"] == [False, False]
     run = await engine.reset(run)
     assert run["resets"] == 1 and run["hints"] == 1
     runtime.solved = True

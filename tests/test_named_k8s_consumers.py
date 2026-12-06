@@ -13,7 +13,7 @@ from devops_quests.catalog import ROOT
 @pytest.mark.parametrize(
     "number,stage,goal,value",
     [
-        (7, 0, 0, "north"),
+        (7, 0, 2, "north"),
         (14, 0, 2, "north"),
         (17, 0, 3, "retired"),
         (51, 1, 0, "north"),
@@ -40,6 +40,9 @@ import json,os,sys
 args=sys.argv[1:]
 if args[:2]==['get','pods']:
  print(json.dumps({'items':[{'metadata':{'name':'quarantine-current'},'status':{'phase':'Running'}}]}));sys.exit(0)
+if args[:2]==['get','deploy/route-worker']:
+ print(json.dumps({'spec': {'replicas': 1}, 'status': {'readyReplicas': 1}}));sys.exit(0)
+if args[:3]==['rollout','status','deploy/route-worker']:sys.exit(0)
 assert args[0]=='exec'
 worker=('-c' in args and args[args.index('-c')+1]=='worker') or ('-c' not in args and os.environ['DQ_TEST_DEFAULT']=='worker')
 correct=os.environ['DQ_TEST_CORRECT']=='yes'

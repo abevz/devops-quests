@@ -21,7 +21,6 @@ from devops_quests.store import Store
 # Zero-based stage/objective. Each exception must be explained in the PR audit.
 INITIAL_GOAL_EXCEPTIONS = {
     (11, 0, 0): "Rollout reports completion during startup despite the supplied broken clock command; availability remains a repair goal, not a preservation constraint.",
-    (14, 0, 1): "Rollout can report completion while the supplied worker still has the wrong route; restoring the service remains a genuine repair goal.",
 }
 
 

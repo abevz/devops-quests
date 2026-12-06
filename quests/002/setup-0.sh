@@ -1,4 +1,6 @@
 set -euo pipefail
+sed -i '/^app3 /i [standby]' inventory.ini
+ssh -n -p 2222 "root@app3-${DQ_NAMESPACE#dq-}" 'printf "standby\n" > /srv/site/message && chmod 0644 /srv/site/message'
 cat > rollout.yml <<'DQ_ASSET'
 - name: SignalRail rollout
   hosts: relays

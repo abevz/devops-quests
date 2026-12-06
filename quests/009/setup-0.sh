@@ -7,9 +7,10 @@ terraform {
 }
 resource "local_file" "notice" {
  filename = "${path.root}/notice.txt"
- content = "north-ready\n"
+ content = "standby\n"
 }
 DQ_ASSET
 tofu init -input=false -no-color
 tofu apply -auto-approve -input=false -no-color
-printf 'edited-by-hand\n' > notice.txt
+printf 'north-active\n' > notice.txt
+printf "%s\n" "Cutover handoff: keep the live north-active notice in the managed configuration." > handoff.txt

@@ -6,6 +6,7 @@ fixture. The remaining inline predicates need only the project's PyYAML.
 
 import json
 import os
+import platform
 import re
 import subprocess
 import sys
@@ -93,19 +94,23 @@ def reload(name="Reload banner", argv=False):
 
 
 @pytest.mark.parametrize(
-    "representation", ["reference", "equivalent", "wrong", "wrong_family"]
+    "representation", ["reference", "equivalent", "wrong", "wrong_family", "wrong_hostname", "missing_hostname"]
 )
 def test_012_required_json_fields_allow_unrelated_metadata(tmp_path, representation):
     # Execute the real remote Python body; do not replace SSH with a different predicate.
     source = yaml.safe_load((ROOT / "quests/012/quest.yaml").read_text())["stages"][0][
         "objectives"
     ][0]["check"]
-    code = re.search(r"import json;.*?assert .*?(?='\"'\"')", source)[0]
-    record = {"family": "Debian", "architecture": "x86_64"}
+    code = re.search(r"import json, platform;.*?assert .*?(?='\"'\"')", source)[0]
+    record = {"family": "Debian", "architecture": platform.machine(), "hostname": platform.node().split(".")[0]}
     if representation == "equivalent":
-        record["hostname"] = "app1"
+        record["extra"] = "metadata"
+    if representation == "wrong_hostname":
+        record["hostname"] += "-other"
+    if representation == "missing_hostname":
+        del record["hostname"]
     if representation == "wrong":
-        record["architecture"] = "arm64"
+        record["architecture"] = "wrong-architecture"
     if representation == "wrong_family":
         record["family"] = "Fedora"
     path = tmp_path / "facts.json"

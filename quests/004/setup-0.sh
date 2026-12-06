@@ -43,6 +43,8 @@ spec:
 DQ_ASSET
 sed -i 's|${DQ_APP_IMAGE}|'"$DQ_APP_IMAGE"'|g' deployment.yaml
 kubectl apply -f deployment.yaml
+sed 's/relay/standby/g; s/echo signalrail/echo maintenance/' deployment.yaml | kubectl apply -f -
+kubectl rollout status deployment/standby --timeout=90s
 cat > service.yaml <<'DQ_ASSET'
 apiVersion: v1
 kind: Service

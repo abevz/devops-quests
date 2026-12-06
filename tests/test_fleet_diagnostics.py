@@ -55,5 +55,6 @@ exec bash -c "$script"
                 in result.stdout
             )
         else:
-            assert f"app{n}-test /srv/site/message = {expected}: ✗" in result.stdout
+            content = "standby" if number == 2 and n == 3 else expected
+            assert f"app{n}-test /srv/site/message = {content}: ✗" in result.stdout
             assert f"app{n}-test /srv/site/message mode = 644: ✗" in result.stdout
