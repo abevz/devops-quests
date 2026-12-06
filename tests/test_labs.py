@@ -7,7 +7,13 @@ from aiohttp.test_utils import TestClient, TestServer
 
 from devops_quests.catalog import Catalog
 from devops_quests.engine import Engine
-from devops_quests.labs import LabCatalog, LabManager, LabTerminalStore
+from devops_quests.labs import (
+    LabCatalog,
+    LabManager,
+    LabTerminalStore,
+    LocalizedError,
+    check_inotify_limits,
+)
 from devops_quests.server import COOKIE, make_app
 from devops_quests.store import Store
 
@@ -43,12 +49,138 @@ def context(tmp_path):
         engine,
         LabCatalog(Path(__file__).resolve().parents[1]),
         lambda lab: FakeLab(),
+        inotify_check=lambda: None,
     )
     return store, owner["user_id"], manager, work, calls
 
 
 async def settled(manager):
     await asyncio.gather(*tuple(manager.tasks.values()))
+
+
+def write_inotify_limits(proc_dir, instances, watches):
+    for name, value in (
+        ("max_user_instances", instances),
+        ("max_user_watches", watches),
+    ):
+        if value is not None:
+            (proc_dir / name).write_text(f"{value}\n")
+
+
+@pytest.mark.parametrize(
+    "instances,watches",
+    [
+        (512, 524288),
+        (1024, 1048576),
+        (None, None),
+        (128, None),
+        (None, 1024),
+        ("unknown", 1024),
+        (128, "unknown"),
+    ],
+)
+def test_inotify_preflight_accepts_sufficient_or_unavailable_limits(
+    tmp_path, instances, watches
+):
+    write_inotify_limits(tmp_path, instances, watches)
+    check_inotify_limits(tmp_path)
+
+
+@pytest.mark.parametrize("instances,watches", [(128, 524288), (512, 1024), (128, 1024)])
+def test_inotify_preflight_reports_both_limits(tmp_path, instances, watches):
+    write_inotify_limits(tmp_path, instances, watches)
+    with pytest.raises(LocalizedError, match="^error.lab_inotify_limits$") as exc:
+        check_inotify_limits(tmp_path)
+    assert exc.value.values == {
+        "instances": instances,
+        "min_instances": 512,
+        "watches": watches,
+        "min_watches": 524288,
+    }
+
+
+@pytest.fixture
+def low_inotify(context, tmp_path):
+    proc_dir = tmp_path / "inotify"
+    proc_dir.mkdir()
+    write_inotify_limits(proc_dir, 128, 65536)
+    context[2].inotify_check = lambda: check_inotify_limits(proc_dir)
+    return context
+
+
+@pytest.mark.parametrize("profile", ["kubernetes", "helm", "gitops"])
+async def test_kubernetes_lab_preflight_rejects_before_saving_or_reserving(
+    low_inotify, profile
+):
+    store, user, manager, _work, calls = low_inotify
+    with pytest.raises(LocalizedError, match="error.lab_inotify_limits"):
+        await manager.create(user, profile)
+    assert store.labs(user) == []
+
+    lab = store.save_lab(user, profile, manager.catalog.profile(profile)["version"])
+    for action in ("start", "reset"):
+        with pytest.raises(LocalizedError, match="error.lab_inotify_limits"):
+            await manager.action(user, lab["id"], action, lab["id"])
+        assert store.lab(lab["id"], user) == lab
+    assert not manager.tasks and not calls
+
+
+@pytest.mark.parametrize("profile", ["ansible", "opentofu"])
+async def test_non_kubernetes_lab_can_start_with_low_inotify(low_inotify, profile):
+    store, user, manager, _work, calls = low_inotify
+    lab = await manager.create(user, profile)
+    await settled(manager)
+    assert store.lab(lab["id"], user)["status"] == "running"
+    assert calls == ["start"]
+
+
+async def test_running_lab_start_is_idempotent_with_low_inotify(low_inotify):
+    store, user, manager, _work, calls = low_inotify
+    lab = store.save_lab(user, "helm", manager.catalog.profile("helm")["version"])
+    store.update_lab(lab, status="running", slot=1)
+    assert (await manager.action(user, lab["id"], "start"))["status"] == "running"
+    assert not calls
+
+
+async def test_lab_api_returns_inotify_values_on_create_and_action(low_inotify):
+    store, user, manager, _work, _calls = low_inotify
+    token = store.login(
+        "admin", (store.path.parent / "admin-password").read_text().strip(), "api-test"
+    )
+    app = make_app(store, manager.engine.catalog, manager.engine, labs=manager)
+    expected = {
+        "error": {
+            "key": "error.lab_inotify_limits",
+            "values": {
+                "instances": 128,
+                "min_instances": 512,
+                "watches": 65536,
+                "min_watches": 524288,
+            },
+        }
+    }
+    async with TestClient(TestServer(app)) as client:
+        headers = {
+            "Origin": str(client.make_url("/")).rstrip("/"),
+            "Cookie": f"{COOKIE}={token}",
+            "X-CSRF-Token": store.session(token)["csrf"],
+        }
+        response = await client.post(
+            "/api/labs", json={"profile": "helm"}, headers=headers
+        )
+        assert response.status == 400
+        assert await response.json() == expected
+        assert store.labs(user) == []
+        lab = store.save_lab(user, "helm", manager.catalog.profile("helm")["version"])
+        for action in ("start", "reset"):
+            response = await client.post(
+                f"/api/labs/{lab['id']}",
+                json={"action": action, "confirmation": lab["id"]},
+                headers=headers,
+            )
+            assert response.status == 400
+            assert await response.json() == expected
+        assert store.lab(lab["id"], user) == lab
 
 
 async def test_slot_blocks_both_directions_without_changing_attempts(context):
