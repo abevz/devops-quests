@@ -39,6 +39,20 @@ The curriculum catalog joins stable level IDs, original localized narrative, Gui
 and examples. The UI keeps one PTY across Guide navigation; Stop/Continue creates a new process
 while retaining files. All application/cluster images are prepared before offline use.
 
+## Local quest metrics
+
+The additive SQLite table `quest_events` records hint reveals, explicit check outcomes,
+canonical failed conditions and pass durations. Background objective polling stays out
+of these counts. Failed objectives without a diagnostic marker use the objective index
+and a classified reason key. The table stores existing user, quest and attempt identifiers.
+It excludes shell input, output and credentials. There is no outbound telemetry or export.
+
+The admin-only Profile panel shows installation-wide aggregates and median pass times.
+Its problem score is three times the third-hint count plus twice the most frequent
+condition count plus the failed-check count. Ties use those same component counts in
+that order, then ascending quest number. The API returns aggregates without user or
+attempt identifiers. A code rollback can leave the additive table in place.
+
 ## Release identity
 
 The Git source, generated web bundles and immutable image manifests form a release. Installed

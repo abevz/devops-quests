@@ -3,6 +3,7 @@
 import hashlib
 import hmac
 import json
+import math
 import os
 import re
 import secrets
@@ -10,6 +11,7 @@ import sqlite3
 import time
 from contextlib import contextmanager
 from pathlib import Path
+from statistics import median
 
 from .scoring import POLICY, breakdown
 
@@ -69,6 +71,11 @@ class Store:
               error TEXT NOT NULL DEFAULT '');
             CREATE UNIQUE INDEX IF NOT EXISTS one_saved_profile ON labs(user_id,profile)
               WHERE status != 'deleted';
+            CREATE TABLE IF NOT EXISTS quest_events(
+              id INTEGER PRIMARY KEY AUTOINCREMENT, created REAL NOT NULL,
+              user_id INTEGER NOT NULL REFERENCES users(id), level INTEGER NOT NULL,
+              run_id TEXT, kind TEXT NOT NULL, step INTEGER, condition TEXT, seconds REAL);
+            CREATE INDEX IF NOT EXISTS quest_events_level_kind ON quest_events(level, kind);
             """)
             # Additive migration: preserve the original best-result rows. Seed
             # their campaign qualification once, never from later free results.
@@ -426,12 +433,196 @@ class Store:
             count = row[0] if row else 0
             if not count and confirmed is not True:
                 raise PermissionError("error.hint_confirm")
-            count = min(total, POLICY["hint_limit"], count + 1)
+            new_count = min(total, POLICY["hint_limit"], count + 1)
             db.execute(
                 "INSERT INTO briefing_hints VALUES(?,?,?) ON CONFLICT(user_id,level) DO UPDATE SET count=excluded.count",
-                (user, level, count),
+                (user, level, new_count),
             )
-            return count
+            if new_count > count:
+                self._insert_quest_event(db, user, level, "hint", step=new_count)
+            return new_count
+
+    def reveal_run_hint(self, run):
+        with self.connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            latest = db.execute(
+                "SELECT * FROM runs WHERE id=? AND user_id=?",
+                (run["id"], run["user_id"]),
+            ).fetchone()
+            if not latest or latest["status"] != "active":
+                raise ValueError("error.no_active")
+            if latest["mode"] == "exam":
+                raise PermissionError("error.exam_hint")
+            step = min(POLICY["hint_limit"], latest["hints"] + 1)
+            db.execute(
+                "UPDATE runs SET hints=?,activity=? WHERE id=?",
+                (step, self.clock(), run["id"]),
+            )
+            if step > latest["hints"]:
+                self._insert_quest_event(
+                    db,
+                    latest["user_id"],
+                    latest["level"],
+                    "hint",
+                    run_id=run["id"],
+                    step=step,
+                )
+        return self.run(run["id"], run["user_id"])
+
+    def _insert_quest_event(
+        self,
+        db,
+        user_id,
+        level,
+        kind,
+        *,
+        run_id=None,
+        step=None,
+        condition=None,
+        seconds=None,
+    ):
+        if (
+            kind not in {"hint", "check_fail", "check_pass", "condition_fail", "pass"}
+            or (run_id is not None and not re.fullmatch(r"[a-f0-9]{24}", run_id))
+            or (kind == "hint" and step not in (1, 2, 3))
+            or (kind != "hint" and step is not None)
+            or (
+                kind == "condition_fail"
+                and not re.fullmatch(
+                    r"[a-z0-9_]+|objective_[0-9]+:checks\.cause\.[a-z_]+",
+                    condition or "",
+                )
+            )
+            or (kind != "condition_fail" and condition is not None)
+            or (
+                kind == "pass"
+                and (seconds is None or not math.isfinite(seconds) or seconds < 0)
+            )
+            or (kind != "pass" and seconds is not None)
+        ):
+            raise ValueError("Invalid quest event")
+        db.execute(
+            """INSERT INTO quest_events(created,user_id,level,run_id,kind,step,condition,seconds)
+               VALUES(?,?,?,?,?,?,?,?)""",
+            (self.clock(), user_id, level, run_id, kind, step, condition, seconds),
+        )
+
+    def record_quest_event(
+        self,
+        user_id,
+        level,
+        kind,
+        *,
+        run_id=None,
+        step=None,
+        condition=None,
+        seconds=None,
+    ):
+        with self.connect() as db:
+            self._insert_quest_event(
+                db,
+                user_id,
+                level,
+                kind,
+                run_id=run_id,
+                step=step,
+                condition=condition,
+                seconds=seconds,
+            )
+
+    def record_quest_check(self, run, conditions):
+        with self.connect() as db:
+            user, level, identifier = run["user_id"], run["level"], run["id"]
+            self._insert_quest_event(
+                db,
+                user,
+                level,
+                "check_fail" if conditions else "check_pass",
+                run_id=identifier,
+            )
+            for condition in conditions:
+                self._insert_quest_event(
+                    db,
+                    user,
+                    level,
+                    "condition_fail",
+                    run_id=identifier,
+                    condition=condition,
+                )
+
+    def quest_metrics(self):
+        with self.connect() as db:
+            db.execute("BEGIN")
+            counts = db.execute("""
+                SELECT level, kind, step, condition, count(*)
+                FROM quest_events GROUP BY level, kind, step, condition
+            """).fetchall()
+            durations = {}
+            for level, seconds in db.execute(
+                "SELECT level, seconds FROM quest_events WHERE kind='pass'"
+            ):
+                durations.setdefault(level, []).append(seconds)
+
+        quests = {}
+        for level, kind, step, condition, count in counts:
+            if level not in quests:
+                quests[level] = {
+                    "level": level,
+                    "hints": 0,
+                    "hint_steps": {"1": 0, "2": 0, "3": 0},
+                    "hint_3": 0,
+                    "check_runs": 0,
+                    "check_failures": 0,
+                    "passes": 0,
+                    "median_seconds": None,
+                    "top_conditions": [],
+                }
+            quest = quests[level]
+            if kind == "hint":
+                quest["hints"] += count
+                quest["hint_steps"][str(step)] += count
+            elif kind in {"check_pass", "check_fail"}:
+                quest["check_runs"] += count
+                if kind == "check_fail":
+                    quest["check_failures"] += count
+            elif kind == "condition_fail":
+                quest["top_conditions"].append({"condition": condition, "count": count})
+            elif kind == "pass":
+                quest["passes"] += count
+
+        def rank(quest):
+            conditions = quest["top_conditions"]
+            top_count = conditions[0]["count"] if conditions else 0
+            return (
+                -quest["problem_score"],
+                -quest["hint_3"],
+                -top_count,
+                -quest["check_failures"],
+                quest["level"],
+            )
+
+        for level, quest in quests.items():
+            quest["hint_3"] = quest["hint_steps"]["3"]
+            top = sorted(
+                quest["top_conditions"],
+                key=lambda item: (-item["count"], item["condition"]),
+            )[:3]
+            quest["top_conditions"] = top
+            if level in durations:
+                quest["median_seconds"] = round(median(durations[level]))
+            quest["problem_score"] = (
+                quest["hint_3"] * 3
+                + (top[0]["count"] if top else 0) * 2
+                + quest["check_failures"]
+            )
+        totals = {
+            key: sum(quest[key] for quest in quests.values())
+            for key in ("hints", "hint_3", "check_runs", "check_failures", "passes")
+        }
+        return {
+            "totals": {"quests": len(quests), **totals},
+            "quests": sorted(quests.values(), key=rank),
+        }
 
     def exams(self, user):
         with self.connect() as db:
@@ -652,6 +843,14 @@ class Store:
                 return self.decode(
                     db.execute("SELECT * FROM runs WHERE id=?", (run["id"],)).fetchone()
                 )
+            self._insert_quest_event(
+                db,
+                run["user_id"],
+                run["level"],
+                "pass",
+                run_id=run["id"],
+                seconds=seconds,
+            )
             db.execute(
                 "INSERT INTO run_score_details VALUES(?,?)",
                 (run["id"], json.dumps(dict(previous)) if previous else None),
