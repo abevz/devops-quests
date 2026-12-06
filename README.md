@@ -43,6 +43,10 @@ Helm topics are part of the Kubernetes track; GitOps topics are part of Platform
 
 Use native **Linux x86_64 with Docker Engine/Compose v2**, at least **4 vCPU / 8 GB RAM / 40 GB free disk**. macOS/Windows Docker Desktop are not supported; use a Linux VM. See the [full requirements and Lab measurements](docs/INSTALL.md#requirements).
 
+Kubernetes, Helm and GitOps Labs require host inotify limits of at least
+`fs.inotify.max_user_instances=512` and `fs.inotify.max_user_watches=524288`.
+See the [host setup for Kubernetes-backed Labs](docs/INSTALL.md#inotify-for-kubernetes-backed-labs).
+
 Download all five assets from [v1.0.0](https://github.com/abevz/devops-quests/releases/tag/v1.0.0) into an empty directory. These commands assume both `DQ_ADMIN_USER` and `DQ_ADMIN_PASSWORD` are unset; for [first-start credentials supplied through the environment](docs/INSTALL.md#quick-start), omit the last command. From that directory:
 
 ```sh

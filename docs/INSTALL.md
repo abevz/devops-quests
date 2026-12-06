@@ -20,6 +20,8 @@ There is no default account or password.
   add traffic beyond image layers. Exact GHCR transfer size is release dependent.
 - Nested containers and privileged kind nodes must be permitted. The learner's
   workstation is non-root and has no host Docker socket. Only the backend controls it.
+- Kubernetes, Helm and GitOps Labs require host limits of at least 512 inotify
+  instances and 524288 watches per user. See [inotify for Kubernetes-backed Labs](#inotify-for-kubernetes-backed-labs).
 - amd64 only. macOS/Windows Docker Desktop are **not supported**: host-network firewall
   helpers require access to the Linux engine's network namespace. These platforms
   have not been qualified; use a Linux VM instead.
@@ -41,6 +43,26 @@ need substantially more time and temporary disk than pulling published artifacts
 A clean Ubuntu 24.04 source installation reached an authenticated app within 5m14s
 after its OS prerequisites were installed, on the test connection. This is an observed
 upper bound for that run, not a promised installation time; cluster preparation is separate.
+
+### inotify for Kubernetes-backed Labs
+
+A multi-node kind Lab running alongside the quest sandbox kind cluster can exhaust
+a host limit of 128 inotify instances per user. When that happens, kube-proxy can
+enter a crash loop with `fsnotify watcher init: too many open files`.
+
+On the Linux host running the application and Docker Engine, set the following
+values in `/etc/sysctl.d/99-kind-inotify.conf`. Keep any higher values already configured.
+
+```ini
+fs.inotify.max_user_instances=512
+fs.inotify.max_user_watches=524288
+```
+
+Apply the settings on that host.
+
+```sh
+sudo sysctl --system
+```
 
 ## Quick start
 

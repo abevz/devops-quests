@@ -81,14 +81,16 @@ def make_app(
                     await asyncio.to_thread(store.session, token, touch=True)
             response = await handler(request)
         except (ValueError, KeyError, PermissionError) as error:
+            detail = {
+                "key": str(error)
+                if str(error) in catalog.resources.ui["en"]
+                else "error.request"
+            }
+            values = getattr(error, "values", None)
+            if values is not None:
+                detail["values"] = values
             response = web.json_response(
-                {
-                    "error": {
-                        "key": str(error)
-                        if str(error) in catalog.resources.ui["en"]
-                        else "error.request"
-                    }
-                },
+                {"error": detail},
                 status=403 if isinstance(error, PermissionError) else 400,
             )
         except sqlite3.IntegrityError:

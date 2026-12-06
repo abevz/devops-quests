@@ -9,6 +9,37 @@ import yaml
 
 log = logging.getLogger(__name__)
 
+MIN_INOTIFY_INSTANCES = 512
+MIN_INOTIFY_WATCHES = 524288
+INOTIFY_PROC_DIR = Path("/proc/sys/fs/inotify")
+
+
+class LocalizedError(ValueError):
+    def __init__(self, key, values):
+        super().__init__(key)
+        self.values = values
+
+
+def check_inotify_limits(proc_dir=INOTIFY_PROC_DIR):
+    try:
+        instances = int((proc_dir / "max_user_instances").read_text())
+        watches = int((proc_dir / "max_user_watches").read_text())
+    except FileNotFoundError:
+        return
+    except (OSError, ValueError):
+        log.debug("Could not read host inotify limits at %s", proc_dir, exc_info=True)
+        return
+    if instances < MIN_INOTIFY_INSTANCES or watches < MIN_INOTIFY_WATCHES:
+        raise LocalizedError(
+            "error.lab_inotify_limits",
+            {
+                "instances": instances,
+                "min_instances": MIN_INOTIFY_INSTANCES,
+                "watches": watches,
+                "min_watches": MIN_INOTIFY_WATCHES,
+            },
+        )
+
 
 class LabCatalog:
     def __init__(self, root):
@@ -54,9 +85,12 @@ class LabCatalog:
 
 
 class LabManager:
-    def __init__(self, store, engine, catalog, factory):
+    def __init__(
+        self, store, engine, catalog, factory, *, inotify_check=check_inotify_limits
+    ):
         self.store, self.engine, self.catalog = store, engine, catalog
         self.factory = factory
+        self.inotify_check = inotify_check
         self.tasks = {}
 
     def get(self, user, identifier):
@@ -67,8 +101,11 @@ class LabManager:
 
     async def create(self, user, profile):
         spec = self.catalog.profile(profile)
-        lab = self.store.save_lab(user, profile, spec["version"])
-        return await self.action(user, lab["id"], "start")
+        async with self.engine.start_lock:
+            if "kubernetes" in spec.get("services", ()):
+                self.inotify_check()
+            lab = self.store.save_lab(user, profile, spec["version"])
+            return self._action(lab, "start", preflight_done=True)
 
     async def action(self, user, identifier, action, confirmation=None):
         if not isinstance(action, str) or action not in {
@@ -80,26 +117,29 @@ class LabManager:
             raise ValueError("error.request")
         async with self.engine.start_lock:
             lab = self.get(user, identifier)
-            if identifier in self.tasks:
-                raise ValueError("error.lab_working")
-            if action in {"reset", "delete"} and confirmation != identifier:
-                raise ValueError("error.lab_confirm")
-            spec = self.catalog.profile(lab["profile"])
-            if action in {"start", "reset"} and lab["version"] != spec["version"]:
+            return self._action(lab, action, confirmation)
+
+    def _action(self, lab, action, confirmation=None, *, preflight_done=False):
+        identifier = lab["id"]
+        if identifier in self.tasks:
+            raise ValueError("error.lab_working")
+        if action in {"reset", "delete"} and confirmation != identifier:
+            raise ValueError("error.lab_confirm")
+        spec = self.catalog.profile(lab["profile"])
+        if action in {"start", "reset"}:
+            if lab["version"] != spec["version"]:
                 raise ValueError("error.lab_version")
-            if action == "start":
-                if lab["status"] == "running":
-                    return lab
-                self.store.reserve_lab(lab)
-            elif action == "reset":
-                # Rebuilding consumes the same shared compute slot as starting.
-                self.store.reserve_lab(lab)
-            else:
-                self.store.update_lab(
-                    lab, status="stopping" if action == "stop" else "deleting"
-                )
-            self.tasks[identifier] = asyncio.create_task(self._perform(lab, action))
-            return self.get(user, identifier)
+            if action == "start" and lab["status"] == "running":
+                return lab
+            if not preflight_done and "kubernetes" in spec.get("services", ()):
+                self.inotify_check()
+            self.store.reserve_lab(lab)
+        else:
+            self.store.update_lab(
+                lab, status="stopping" if action == "stop" else "deleting"
+            )
+        self.tasks[identifier] = asyncio.create_task(self._perform(lab, action))
+        return self.get(lab["user_id"], identifier)
 
     async def _perform(self, lab, action):
         try:
