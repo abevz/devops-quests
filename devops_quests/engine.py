@@ -7,7 +7,6 @@ import random
 import re
 from subprocess import TimeoutExpired
 
-from .scoring import POLICY
 
 
 class Engine:
@@ -192,6 +191,13 @@ class Engine:
                             }
                         ]
             self.store.update(run, goals=goals, events=events)
+            if final:
+                self.store.record_quest_check(
+                    run,
+                    [key for item in failures for key in item["diagnostic_keys"] or [
+                        f"objective_{item['objective']}:{item['reason']}"
+                    ]],
+                )
             outcome = {"status": "failed", "stage": run["stage"], "remaining": failures}
             if all(goals):
                 if run["stage"] + 1 < len(quest["stages"]):
@@ -248,12 +254,7 @@ class Engine:
             raise PermissionError("error.exam_hint")
         if run["status"] != "active":
             raise ValueError("error.no_active")
-        self.store.update(
-            run,
-            hints=min(POLICY["hint_limit"], run["hints"] + 1),
-            activity=self.store.clock(),
-        )
-        return self.store.run(run["id"], run["user_id"])
+        return self.store.reveal_run_hint(run)
 
     @classmethod
     def failed_probe(cls, result, objective, messages):

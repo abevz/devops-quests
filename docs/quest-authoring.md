@@ -111,10 +111,11 @@ Review the explanation in each supported language when it changes.
 
 ## 7. Measure, don't guess
 
-For each quest, measure hints revealed, check failures, and the conditions that fail
-most often, so authors can identify where learners need better explanations. Preserve
-learner state and privacy; collect only the needed local aggregates, never secrets or
-outbound telemetry. Do not claim metrics exist until their collection is implemented.
+The admin Profile shows local quest metrics from hint reveals, explicit checks and
+passes. Use the ranking to find quests where learners repeatedly need the third
+hint or hit the same condition. Compare those signals with the quest setup and
+guide before changing the scaffolding. Metrics store canonical failure keys,
+without command output, credentials, outbound telemetry or export.
 
 - **Good:** For 003, compare the count of third hints with failure counts for its
   missing state-address and nonzero-plan conditions, then inspect those explanations.

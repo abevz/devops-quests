@@ -15,6 +15,7 @@ import {
 import { keySequence } from "./controls.mjs";
 import { checkFeedback, conditionKeys, showProbeReason } from "./diagnostics.mjs";
 import { filterInterview, interviewTopics } from "./interview.mjs";
+import { metricRows } from "./metrics.mjs";
 import { scoreBreakdown } from "./score-preview.mjs";
 import { loadI18n, languageControls } from "./vendor/locale.js";
 const $ = (id) => document.getElementById(id),
@@ -35,7 +36,8 @@ let terminals = [],
 const closingTerminals = new Set();
 let readingTranslation = false,
   preview,
-  usersData;
+  usersData,
+  metricsData;
 const tracks = ["Kubernetes", "Ansible", "OpenTofu", "Platform", "Boss"];
 const filters = { mode: "normal", path: "Kubernetes", track: "", difficulty: "", status: "", search: "" };
 const shownAnswers = new Set();
@@ -181,6 +183,7 @@ function applyLanguage() {
   updateTerminalButton();
   if (interviewData) renderInterview();
   if (usersData) renderUsers();
+  if (metricsData) renderMetrics();
   if (guidesData) renderGuides();
   if (guideData && !$("guide-reader").hidden) renderGuide();
   if (labData) renderLabs();
@@ -297,6 +300,7 @@ $("logout").onclick = () =>
   action(async () => {
     await api("logout", {});
     state = null;
+    clearMetrics();
     updateInfo = null;
     renderBuildInfo();
     renderSidebar();
@@ -435,11 +439,40 @@ $("profile-back").onclick = $("preview-back").onclick = () => screen("map");
 async function showProfile() {
   if (!state) return screen("login");
   if (state.user.admin) {
-    usersData = (await api("users")).users;
+    const csrf = state.csrf;
+    const [users, metrics] = await Promise.all([api("users"), api("admin/metrics")]);
+    if (!state?.user.admin || state.csrf !== csrf) return;
+    usersData = users.users;
+    metricsData = metrics;
     renderUsers();
+    renderMetrics();
+  } else {
+    clearMetrics();
   }
   $("admin").hidden = !state.user.admin;
   screen("profile");
+}
+function clearMetrics() {
+  metricsData = null;
+  $("admin-metrics").hidden = true;
+  $("metrics-summary").textContent = "";
+  $("metrics-rows").replaceChildren();
+}
+function renderMetrics() {
+  if (!state?.user.admin || !metricsData) return;
+  const rows = metricRows(metricsData.quests, state.levels, (title) => i18n.content(title).text, t);
+  $("metrics-summary").textContent = rows.length ? t("metrics.summary", metricsData.totals) : "";
+  $("metrics-empty").hidden = Boolean(rows.length);
+  $("metrics-table").hidden = !rows.length;
+  $("metrics-rows").replaceChildren(...rows.map((row) => {
+    const tr = el("tr");
+    const quest = el("th", row.label);
+    quest.scope = "row";
+    if (row.track) quest.append(el("small", row.track, "muted"));
+    tr.append(quest, ...[row.hints, row.checks, row.condition, row.time].map((value) => el("td", value)));
+    return tr;
+  }));
+  $("admin-metrics").hidden = false;
 }
 function renderUsers() {
   $("user-list").replaceChildren();
@@ -1363,7 +1396,9 @@ async function topology() {
 }
 async function refresh() {
   try {
+    const previousSession = state?.csrf;
     state = await api("state");
+    if (!state.user.admin || previousSession !== state.csrf) clearMetrics();
     renderBuildInfo();
     renderSidebar();
     void refreshUpdateNotice();
@@ -1388,6 +1423,7 @@ async function refresh() {
   } catch (e) {
     if (!state || e.status === 401) {
       state = null;
+      clearMetrics();
       updateInfo = null;
       renderBuildInfo();
       renderSidebar();
