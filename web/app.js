@@ -15,7 +15,8 @@ import {
 import { keySequence } from "./controls.mjs";
 import { checkFeedback, conditionKeys, showProbeReason } from "./diagnostics.mjs";
 import { filterInterview, interviewTopics } from "./interview.mjs";
-import { metricRows } from "./metrics.mjs";
+import { formatDuration, metricRows } from "./metrics.mjs";
+import { difficultyBreakdown, reviewRows, trackBreakdown } from "./profile-stats.mjs";
 import { scoreBreakdown } from "./score-preview.mjs";
 import { loadI18n, languageControls } from "./vendor/locale.js";
 const $ = (id) => document.getElementById(id),
@@ -37,7 +38,8 @@ const closingTerminals = new Set();
 let readingTranslation = false,
   preview,
   usersData,
-  metricsData;
+  metricsData,
+  profileStatsData;
 const tracks = ["Kubernetes", "Ansible", "OpenTofu", "Platform", "Boss"];
 const filters = { mode: "normal", path: "Kubernetes", track: "", difficulty: "", status: "", search: "" };
 const shownAnswers = new Set();
@@ -184,6 +186,7 @@ function applyLanguage() {
   if (interviewData) renderInterview();
   if (usersData) renderUsers();
   if (metricsData) renderMetrics();
+  if (profileStatsData) renderProfileStats();
   if (guidesData) renderGuides();
   if (guideData && !$("guide-reader").hidden) renderGuide();
   if (labData) renderLabs();
@@ -300,6 +303,7 @@ $("logout").onclick = () =>
   action(async () => {
     await api("logout", {});
     state = null;
+    clearProfileStats();
     clearMetrics();
     updateInfo = null;
     renderBuildInfo();
@@ -438,19 +442,104 @@ $("scoring-nav").onclick = () => {
 $("profile-back").onclick = $("preview-back").onclick = () => screen("map");
 async function showProfile() {
   if (!state) return screen("login");
-  if (state.user.admin) {
-    const csrf = state.csrf;
-    const [users, metrics] = await Promise.all([api("users"), api("admin/metrics")]);
-    if (!state?.user.admin || state.csrf !== csrf) return;
-    usersData = users.users;
-    metricsData = metrics;
-    renderUsers();
-    renderMetrics();
-  } else {
-    clearMetrics();
+  const { csrf, user } = state;
+  try {
+    const [stats, users, metrics] = await Promise.all([
+      api("profile/stats"),
+      ...(user.admin ? [api("users"), api("admin/metrics")] : []),
+    ]);
+    if (state?.csrf !== csrf) return;
+    profileStatsData = stats;
+    renderProfileStats();
+    if (state.user.admin && users) {
+      usersData = users.users;
+      metricsData = metrics;
+      renderUsers();
+      renderMetrics();
+    } else {
+      clearMetrics();
+    }
+    $("admin").hidden = !state.user.admin;
+    screen("profile");
+  } catch (error) {
+    if (error.status === 401 && state?.csrf === csrf) await refresh();
+    throw error;
   }
-  $("admin").hidden = !state.user.admin;
-  screen("profile");
+}
+function clearProfileStats() {
+  profileStatsData = null;
+  $("profile-stats").hidden = true;
+  $("profile-stats-empty").hidden = true;
+  $("profile-stats-content").hidden = true;
+  $("profile-stats-review").hidden = true;
+  for (const id of ["kpis", "tracks", "difficulties", "review-rows"]) {
+    $("profile-stats-" + id).replaceChildren();
+  }
+}
+function renderProfileStats() {
+  if (!state || !profileStatsData) return;
+  const { summary, review } = profileStatsData;
+  const empty = summary.passed === 0 && summary.attempts === 0;
+  $("profile-stats").hidden = false;
+  $("profile-stats-empty").hidden = !empty;
+  $("profile-stats-content").hidden = empty;
+  if (empty) return;
+
+  const { levels, progress } = state;
+  const total = levels.filter((level) => level.implemented).length;
+  const ratio = (count, max) => count + " / " + max;
+  const percent = new Intl.NumberFormat(i18n.language, { style: "percent", maximumFractionDigits: 0 });
+  const kpis = [
+    ["completed", ratio(summary.passed, total) + " · " + percent.format(total ? summary.passed / total : 0)],
+    ["without_hints", summary.passed ? ratio(summary.no_hint_passes, summary.passed) : "—"],
+    ["exams", summary.exam_attempts ? ratio(summary.exam_passed, summary.exam_attempts) : "—"],
+    ["median", formatDuration(summary.median_seconds, t)],
+    ["score", new Intl.NumberFormat(i18n.language).format(summary.total_score)],
+  ];
+  $("profile-stats-kpis").replaceChildren(...kpis.map(([key, value]) => {
+    const group = el("div");
+    group.append(el("dt", t("profile_stats." + key)), el("dd", value));
+    return group;
+  }));
+
+  for (const [id, rows] of [
+    ["tracks", trackBreakdown(levels, progress, tracks)],
+    ["difficulties", difficultyBreakdown(levels, progress)],
+  ]) {
+    $("profile-stats-" + id).replaceChildren(...rows.map((row) => {
+      const item = el("li");
+      const label = t(row.track ? "track." + row.track : "difficulty." + row.difficulty);
+      const heading = el("div", undefined, "profile-stats-band");
+      heading.append(el("span", label), el("span", ratio(row.passed, row.total)));
+      item.append(heading);
+      if (row.total) {
+        const bar = el("progress");
+        bar.max = row.total;
+        bar.value = row.passed;
+        bar.setAttribute("aria-label", label);
+        item.append(bar);
+      }
+      if (row.track && row.passed) {
+        item.append(el("small", t("profile_stats.no_hint_count", { count: row.noHint }), "muted"));
+      }
+      return item;
+    }));
+  }
+  $("profile-stats-review").hidden = review.length === 0;
+  $("profile-stats-review-rows").replaceChildren(...reviewRows(
+    review, levels, (title) => i18n.content(title).text, t,
+  ).map((row) => {
+    const tr = el("tr");
+    const quest = el("th");
+    quest.scope = "row";
+    const button = el("button", row.label, "profile-stats-quest");
+    button.type = "button";
+    button.onclick = () => openBriefing(row.level);
+    quest.append(button);
+    if (row.track) quest.append(el("small", row.track, "muted"));
+    tr.append(quest, ...[t(row.statusKey), row.hints, row.checks, row.attempts, row.time].map((value) => el("td", value)));
+    return tr;
+  }));
 }
 function clearMetrics() {
   metricsData = null;
@@ -1398,6 +1487,7 @@ async function refresh() {
   try {
     const previousSession = state?.csrf;
     state = await api("state");
+    if (previousSession !== state.csrf) clearProfileStats();
     if (!state.user.admin || previousSession !== state.csrf) clearMetrics();
     renderBuildInfo();
     renderSidebar();
@@ -1423,6 +1513,7 @@ async function refresh() {
   } catch (e) {
     if (!state || e.status === 401) {
       state = null;
+      clearProfileStats();
       clearMetrics();
       updateInfo = null;
       renderBuildInfo();

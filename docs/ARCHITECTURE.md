@@ -53,6 +53,11 @@ condition count plus the failed-check count. Ties use those same component count
 that order, then ascending quest number. The API returns aggregates without user or
 attempt identifiers. A code rollback can leave the additive table in place.
 
+The personal Profile section uses `GET /api/profile/stats` to summarize the logged-in
+user's progress, attempts and explicit checks. It lists unfinished quests and passes
+with signs of difficulty so learners can open their briefings again. The existing
+`GET /api/admin/metrics` endpoint serves global authoring aggregates to administrators.
+
 ## Release identity
 
 The Git source, generated web bundles and immutable image manifests form a release. Installed
