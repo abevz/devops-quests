@@ -18,6 +18,8 @@ from .scoring import POLICY, breakdown
 IDLE = 2 * 60 * 60
 ABSOLUTE = 24 * 60 * 60
 ITERATIONS = 600_000
+AGENT_TTL = {"quest": 7200, "lab": 14400}
+AGENT_FIELDS = "id,target_kind,target_id,mode,created,expires,last_used"
 
 
 def password_hash(password):
@@ -76,6 +78,15 @@ class Store:
               user_id INTEGER NOT NULL REFERENCES users(id), level INTEGER NOT NULL,
               run_id TEXT, kind TEXT NOT NULL, step INTEGER, condition TEXT, seconds REAL);
             CREATE INDEX IF NOT EXISTS quest_events_level_kind ON quest_events(level, kind);
+            CREATE TABLE IF NOT EXISTS agent_tokens(
+              id TEXT PRIMARY KEY, token_hash TEXT UNIQUE NOT NULL,
+              user_id INTEGER NOT NULL REFERENCES users(id),
+              target_kind TEXT NOT NULL, target_id TEXT NOT NULL,
+              mode TEXT NOT NULL DEFAULT 'read_only', created REAL NOT NULL,
+              expires REAL NOT NULL, last_used REAL, revoked REAL
+            );
+            CREATE INDEX IF NOT EXISTS agent_tokens_target
+              ON agent_tokens(user_id,target_kind,target_id) WHERE revoked IS NULL;
             """)
             # Additive migration: preserve the original best-result rows. Seed
             # their campaign qualification once, never from later free results.
@@ -256,6 +267,7 @@ class Store:
                     (user["id"], token_hash),
                 )
                 db.execute("DELETE FROM login_attempts WHERE bucket=?", (bucket,))
+                self._revoke_agent_tokens(db, user["id"])
         # Commit failed-attempt counters before reporting the validation error.
         if failure:
             raise ValueError("error.current_password")
@@ -272,6 +284,7 @@ class Store:
                 raise ValueError("error.user_missing")
             db.execute("UPDATE users SET password=? WHERE id=?", (encoded, user_id))
             db.execute("DELETE FROM sessions WHERE user_id=?", (user_id,))
+            self._revoke_agent_tokens(db, user_id)
             db.execute(
                 "DELETE FROM login_attempts WHERE bucket=?",
                 ("password:" + str(user_id),),
@@ -303,6 +316,7 @@ class Store:
             db.execute("UPDATE users SET disabled=? WHERE id=?", (not enabled, user_id))
             if not enabled:
                 db.execute("DELETE FROM sessions WHERE user_id=?", (user_id,))
+                self._revoke_agent_tokens(db, user_id)
 
     def login(self, name, password, address):
         now = self.clock()
@@ -361,10 +375,144 @@ class Store:
             return dict(row)
 
     def logout(self, token):
+        digest = hashlib.sha256((token or "").encode()).hexdigest()
+        with self.connect() as db:
+            row = db.execute(
+                "DELETE FROM sessions WHERE token=? RETURNING user_id", (digest,)
+            ).fetchone()
+            if row:
+                self._revoke_agent_tokens(db, row["user_id"])
+
+    def create_agent_token(
+        self, user_id, target_kind, target_id, mode="read_only", *, session_token=None
+    ):
+        if (
+            target_kind not in ("quest", "lab")
+            or mode != "read_only"
+            or not isinstance(target_id, str)
+            or not re.fullmatch(r"[a-f0-9]{24}", target_id)
+        ):
+            raise ValueError("error.request")
+        raw = "dqa_" + secrets.token_urlsafe(32)
+        digest = hashlib.sha256(raw.encode()).hexdigest()
+        identifier = secrets.token_hex(12)
+        with self.connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            self._actor(db, {"user_id": user_id})
+            now = self.clock()
+            if (
+                session_token is not None
+                and not db.execute(
+                    """SELECT 1 FROM sessions WHERE token=? AND user_id=?
+                AND seen>? AND created>?""",
+                    (
+                        hashlib.sha256(session_token.encode()).hexdigest(),
+                        user_id,
+                        now - IDLE,
+                        now - ABSOLUTE,
+                    ),
+                ).fetchone()
+            ):
+                raise PermissionError("error.unauthorized")
+            table = "runs" if target_kind == "quest" else "labs"
+            target = db.execute(
+                f"SELECT * FROM {table} WHERE id=? AND user_id=?", (target_id, user_id)
+            ).fetchone()
+            if not target:
+                raise ValueError("error.agent_target")
+            if target_kind == "quest":
+                if target["mode"] == "exam":
+                    raise PermissionError("error.exam_agent")
+                if target["status"] != "active" or now - target["activity"] >= 1800:
+                    raise ValueError("error.agent_target")
+            elif target["status"] != "running":
+                raise ValueError("error.agent_target")
+            self._revoke_agent_tokens(db, user_id, target_kind, target_id)
+            row = db.execute(
+                f"""INSERT INTO agent_tokens
+                  (id,token_hash,user_id,target_kind,target_id,mode,created,expires)
+                  VALUES (?,?,?,?,?,?,?,?) RETURNING {AGENT_FIELDS}""",
+                (
+                    identifier,
+                    digest,
+                    user_id,
+                    target_kind,
+                    target_id,
+                    mode,
+                    now,
+                    now + AGENT_TTL[target_kind],
+                ),
+            ).fetchone()
+        return dict(row, token=raw)
+
+    def active_agent_token(self, user_id, target_kind, target_id):
+        with self.connect() as db:
+            row = db.execute(
+                f"""SELECT {AGENT_FIELDS} FROM agent_tokens
+                WHERE user_id=? AND target_kind=? AND target_id=? AND revoked IS NULL
+                AND expires>? AND mode='read_only'""",
+                (user_id, target_kind, target_id, self.clock()),
+            ).fetchone()
+        return dict(row) if row else None
+
+    def authenticate_agent_token(self, raw_token, *, touch=True):
+        if not isinstance(raw_token, str) or not re.fullmatch(
+            r"dqa_[A-Za-z0-9_-]{43}", raw_token
+        ):
+            return None
+        now = self.clock()
+        digest = hashlib.sha256(raw_token.encode()).hexdigest()
+        with self.connect() as db:
+            row = db.execute(
+                f"""SELECT a.{AGENT_FIELDS.replace(",", ",a.")},
+                    a.user_id,u.name AS user_name FROM agent_tokens a
+                    JOIN users u ON a.user_id=u.id WHERE a.token_hash=?
+                    AND a.revoked IS NULL AND a.expires>? AND a.mode='read_only' AND u.disabled=0""",
+                (digest, now),
+            ).fetchone()
+            if not row:
+                return None
+            result = dict(row)
+            if touch and (row["last_used"] is None or now - row["last_used"] >= 10):
+                db.execute(
+                    """UPDATE agent_tokens SET last_used=? WHERE id=? AND revoked IS NULL
+                    AND (last_used IS NULL OR last_used<=?)""",
+                    (now, row["id"], now - 10),
+                )
+                result["last_used"] = now
+            return result
+
+    def _revoke_agent_tokens(self, db, user_id=None, target_kind=None, target_id=None):
+        filters = {
+            "user_id": user_id,
+            "target_kind": target_kind,
+            "target_id": target_id,
+        }
+        filters = {name: value for name, value in filters.items() if value is not None}
+        where = "".join(f" AND {name}=?" for name in filters)
+        return db.execute(
+            "UPDATE agent_tokens SET revoked=? WHERE revoked IS NULL" + where,
+            (self.clock(), *filters.values()),
+        ).rowcount
+
+    def revoke_agent_tokens(self, user_id=None, target_kind=None, target_id=None):
+        with self.connect() as db:
+            return self._revoke_agent_tokens(db, user_id, target_kind, target_id)
+
+    def touch_agent_run(self, run):
+        now = self.clock()
         with self.connect() as db:
             db.execute(
-                "DELETE FROM sessions WHERE token=?",
-                (hashlib.sha256((token or "").encode()).hexdigest(),),
+                """UPDATE runs SET activity=? WHERE id=? AND user_id=? AND status='active'
+                AND mode!='exam' AND activity<=? AND activity>?""",
+                (now, run["id"], run["user_id"], now - 15, now - 1800),
+            )
+
+    def revoke_agent_token(self, identifier):
+        with self.connect() as db:
+            db.execute(
+                "UPDATE agent_tokens SET revoked=? WHERE id=? AND revoked IS NULL",
+                (self.clock(), identifier),
             )
 
     def progress(self, user):
@@ -855,6 +1003,7 @@ class Store:
                 "UPDATE labs SET slot=1,status='preparing',error='',updated=? WHERE id=? AND status!='deleted'",
                 (self.clock(), lab["id"]),
             )
+            self._revoke_agent_tokens(db, lab["user_id"], "lab", lab["id"])
 
     def update_lab(self, lab, **fields):
         if not fields or not fields.keys() <= {"status", "slot", "error"}:
@@ -865,6 +1014,8 @@ class Store:
                 "UPDATE labs SET " + ",".join(k + "=?" for k in fields) + " WHERE id=?",
                 (*fields.values(), lab["id"]),
             )
+            if "status" in fields and fields["status"] != "running":
+                self._revoke_agent_tokens(db, lab["user_id"], "lab", lab["id"])
 
     def ready(self, run):
         """Start the playable timer only after sandbox preparation succeeds."""
@@ -902,6 +1053,8 @@ class Store:
                 + " WHERE id=?",
                 (*encoded.values(), run["id"]),
             )
+            if "status" in fields and fields["status"] != "active":
+                self._revoke_agent_tokens(db, run["user_id"], "quest", run["id"])
 
     def finish(self, run):
         now = self.clock()
@@ -931,6 +1084,7 @@ class Store:
                 return self.decode(
                     db.execute("SELECT * FROM runs WHERE id=?", (run["id"],)).fetchone()
                 )
+            self._revoke_agent_tokens(db, run["user_id"], "quest", run["id"])
             self._insert_quest_event(
                 db,
                 run["user_id"],

@@ -225,6 +225,7 @@ class Engine:
             async with self.lock(run):
                 run = self.store.run(run["id"], user)
                 if run["status"] == "active":
+                    self.store.revoke_agent_tokens(user, "quest", run["id"])
                     await asyncio.to_thread(self.runtime.teardown, run)
                     self.store.update(run, status="abandoned", ended=self.store.clock())
                 return self.store.run(run["id"], user)
@@ -235,6 +236,7 @@ class Engine:
                 run = self.store.run(run["id"], run["user_id"])
                 if run["status"] != "active":
                     raise ValueError("error.no_active")
+                self.store.revoke_agent_tokens(run["user_id"], "quest", run["id"])
                 await asyncio.to_thread(self.runtime.teardown, run)
                 self.store.update(run, status="reset", ended=self.store.clock())
             fresh = await self._start(

@@ -143,6 +143,8 @@ class LabManager:
 
     async def _perform(self, lab, action):
         try:
+            if action in {"stop", "reset", "delete"}:
+                self.store.revoke_agent_tokens(lab["user_id"], "lab", lab["id"])
             runtime = self.factory(lab)
             if action in {"delete", "reset"}:
                 await asyncio.to_thread(runtime.delete, lab)
@@ -159,11 +161,13 @@ class LabManager:
                     error="",
                 )
         except Exception:
+            self.store.revoke_agent_tokens(lab["user_id"], "lab", lab["id"])
             log.exception("Lab operation failed: %s %s", lab["id"], action)
             # Never delete saved work on failure, nor advertise free capacity
             # until the runtime has positively stopped all its resources.
             stopped = False
             try:
+                self.store.revoke_agent_tokens(lab["user_id"], "lab", lab["id"])
                 await asyncio.to_thread(self.factory(lab).stop, lab)
                 stopped = True
             except Exception:

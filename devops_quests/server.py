@@ -8,6 +8,7 @@ from urllib.parse import quote, urlsplit
 
 from aiohttp import web
 
+from .agent_mcp import AgentMCP, CHALLENGE, target_params
 from .catalog import TRACKS
 from .release_info import BuildInfo, UpdateChecker
 from .scoring import POLICY
@@ -32,6 +33,9 @@ def make_app(
     build = build or BuildInfo.read(catalog.root)
     updates = updates or UpdateChecker.from_environment(store.path.parent)
 
+    agent = AgentMCP(store, catalog, engine, labs, build.version)
+    mcp_path = prefix + "/api/mcp"
+
     if public_origin:
         public = urlsplit(public_origin)
         if (
@@ -49,37 +53,49 @@ def make_app(
         expected = public_origin or request.scheme + "://" + request.host
         return request.headers.get("Origin") == expected
 
+    async def mcp(request):
+        if "Origin" in request.headers and not origin_allowed(request):
+            raise web.HTTPForbidden()
+        if request.method != "POST":
+            raise web.HTTPMethodNotAllowed(request.method, ["POST"])
+        if COOKIE in request.cookies:
+            raise web.HTTPUnauthorized(headers=CHALLENGE)
+        return await agent.handle_mcp_request(request)
+
     @web.middleware
     async def security(request, handler):
         if request.url.host not in hosts:
             raise web.HTTPForbidden(text="Unknown host")
         try:
-            public = request.path in {
-                prefix + "/",
-                prefix + "/interview",
-                prefix + "/profile",
-                prefix + "/guides",
-                prefix + "/labs",
-                prefix + "/api/login",
-                prefix + "/api/locales",
-            } or request.path.startswith(prefix + "/assets/")
-            token = request.cookies.get(COOKIE)
-            session = await asyncio.to_thread(store.session, token)
-            request["session"] = session
-            if not public and not session:
-                raise web.HTTPUnauthorized(text="Please sign in.")
-            if request.method not in {"GET", "HEAD", "OPTIONS"}:
-                if not origin_allowed(request):
-                    raise web.HTTPForbidden(text="Origin rejected.")
-                if (
-                    session
-                    and request.path != prefix + "/api/login"
-                    and request.headers.get("X-CSRF-Token") != session["csrf"]
-                ):
-                    raise web.HTTPForbidden(text="CSRF token rejected.")
-                if session:
-                    await asyncio.to_thread(store.session, token, touch=True)
-            response = await handler(request)
+            if request.path == mcp_path:
+                response = await handler(request)
+            else:
+                public = request.path in {
+                    prefix + "/",
+                    prefix + "/interview",
+                    prefix + "/profile",
+                    prefix + "/guides",
+                    prefix + "/labs",
+                    prefix + "/api/login",
+                    prefix + "/api/locales",
+                } or request.path.startswith(prefix + "/assets/")
+                token = request.cookies.get(COOKIE)
+                session = await asyncio.to_thread(store.session, token)
+                request["session"] = session
+                if not public and not session:
+                    raise web.HTTPUnauthorized(text="Please sign in.")
+                if request.method not in {"GET", "HEAD", "OPTIONS"}:
+                    if not origin_allowed(request):
+                        raise web.HTTPForbidden(text="Origin rejected.")
+                    if (
+                        session
+                        and request.path != prefix + "/api/login"
+                        and request.headers.get("X-CSRF-Token") != session["csrf"]
+                    ):
+                        raise web.HTTPForbidden(text="CSRF token rejected.")
+                    if session:
+                        await asyncio.to_thread(store.session, token, touch=True)
+                response = await handler(request)
         except (ValueError, KeyError, PermissionError) as error:
             detail = {
                 "key": str(error)
@@ -111,6 +127,11 @@ def make_app(
                 response = web.json_response(
                     {"error": {"key": codes.get(error.status, "error.request")}},
                     status=error.status,
+                    headers={
+                        key: error.headers[key]
+                        for key in ("Allow", "WWW-Authenticate", "Retry-After")
+                        if key in error.headers
+                    },
                 )
         except Exception:
             import logging
@@ -155,6 +176,7 @@ def make_app(
         # Restrict static content; quest setup/check/reference files are never served.
         allowed = {
             "app.js",
+            "agent-mcp.mjs",
             "styles.css",
             "terminal.js",
             "controls.mjs",
@@ -460,6 +482,48 @@ def make_app(
         user_id = request["session"]["user_id"]
         return web.json_response(await asyncio.to_thread(store.user_stats, user_id))
 
+    def mcp_url(request):
+        return (public_origin or f"{request.scheme}://{request.host}") + mcp_path
+
+    async def agent_token(request):
+        user = request["session"]["user_id"]
+        if request.method == "GET":
+            kind, identifier = target_params(dict(request.query))
+            if not agent.owned_target(user, kind, identifier):
+                raise web.HTTPNotFound()
+            token = store.active_agent_token(user, kind, identifier)
+            return web.json_response(
+                {
+                    "active": token is not None,
+                    "token": token,
+                    "mcp_url": mcp_url(request),
+                }
+            )
+        data = await request.json()
+        kind, identifier = target_params(data)
+        if data.get("mode", "read_only") != "read_only":
+            raise ValueError("error.request")
+        agent.issuance.check(user)
+        target = agent.live_target(user, kind, identifier)
+        async with engine.lock(target) if kind == "quest" else contextlib.nullcontext():
+            agent.live_target(user, kind, identifier)
+            meta = store.create_agent_token(
+                user, kind, identifier, session_token=request.cookies[COOKIE]
+            )
+        token = meta.pop("token")
+        return web.json_response(
+            {"token": token, "meta": meta, "mcp_url": mcp_url(request)}
+        )
+
+    async def revoke_agent_token(request):
+        user = request["session"]["user_id"]
+        kind, identifier = target_params(await request.json())
+        if not agent.owned_target(user, kind, identifier):
+            raise web.HTTPNotFound()
+        return web.json_response(
+            {"revoked": store.revoke_agent_tokens(user, kind, identifier)}
+        )
+
     async def metrics(request):
         if not request["session"]["admin"]:
             raise PermissionError("error.admin")
@@ -528,6 +592,7 @@ def make_app(
     app.router.add_post(prefix + "/api/briefing/{number:\\d+}/hint", briefing_hint)
     app.router.add_get(prefix + "/api/locales", locales)
     app.router.add_get(prefix + "/api/updates", update_notice)
+    app.router.add_route("*", mcp_path, mcp)
     for path, method, handler in [
         ("login", "POST", login),
         ("logout", "POST", logout),
@@ -544,6 +609,9 @@ def make_app(
         ("users", "GET", users),
         ("admin/metrics", "GET", metrics),
         ("profile/stats", "GET", profile_stats),
+        ("agent/token", "GET", agent_token),
+        ("agent/token", "POST", agent_token),
+        ("agent/token/revoke", "POST", revoke_agent_token),
         ("users/reset", "POST", reset_password),
         ("users/enabled", "POST", enabled),
         ("password", "POST", password),
