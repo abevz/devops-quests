@@ -58,6 +58,25 @@ user's progress, attempts and explicit checks. It lists unfinished quests and pa
 with signs of difficulty so learners can open their briefings again. The existing
 `GET /api/admin/metrics` endpoint serves global authoring aggregates to administrators.
 
+## External agent diagnostics
+
+The optional AI agent connection is a stateless JSON-RPC endpoint over MCP Streamable
+HTTP (`POST /api/mcp`). A browser session and CSRF token authorize issuing or revoking
+a short-lived bearer credential for one owned, active practice quest or running Lab.
+The credential is shown once and only its SHA-256 hash is stored in the additive
+`agent_tokens` table. There is one live token per target. Target shutdown, reset, quest
+completion, logout and account security changes revoke access. Exam runs have no access.
+
+The seven diagnostic tools expose public stage context, revealed hints, workspace
+reads and fixed service or local diagnostics. The virtual workspace maps to the
+workstation's existing `~/quest` or `~/lab` directory. Reads refuse symlinks, special
+files and known credential paths. Diagnostics use non-root execution with fixed
+arguments and quotas. Quest Kubernetes calls stay in the quest namespace, and Docker
+calls stay on the nested daemon. The API does not expose a shell, secret objects,
+container environment fields or hidden curriculum resources. Workspace files and logs
+can contain learner-supplied data, so share access only with an agent you trust.
+A code rollback can leave the additive token table in place.
+
 ## Release identity
 
 The Git source, generated web bundles and immutable image manifests form a release. Installed

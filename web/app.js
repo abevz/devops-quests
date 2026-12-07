@@ -1,3 +1,4 @@
+import { agentButtonVisible, claudeCodeCommand, mcpClientJson } from "./agent-mcp.mjs";
 import { storageGet, storageSet, sidebarKey, readCollapsed, saveCollapsed, installNavigationIcons } from "./navigation.mjs";
 import { renderDiagrams } from "./diagrams.mjs";
 import { referenceParts } from "./reference.mjs";
@@ -187,6 +188,7 @@ function applyLanguage() {
   if (usersData) renderUsers();
   if (metricsData) renderMetrics();
   if (profileStatsData) renderProfileStats();
+  if (agentConnection) clearAgent();
   if (guidesData) renderGuides();
   if (guideData && !$("guide-reader").hidden) renderGuide();
   if (labData) renderLabs();
@@ -249,7 +251,115 @@ document.addEventListener("keydown", (event) => {
     $("nav-toggle").focus();
   }
 });
+let agentConnection = null;
+const agentDialog = $("agent-modal");
+
+function agentIsLive(connection) {
+  const target = connection.kind === "quest" ? state?.run
+    : state?.labs?.find((lab) => lab.id === connection.id);
+  return target?.id === connection.id && state.csrf === connection.session &&
+    agentButtonVisible({ ...target, kind: connection.kind });
+}
+
+function clearAgentSnippets() {
+  $("agent-values").replaceChildren();
+  $("agent-snippets").hidden = true;
+  $("agent-feedback").textContent = "";
+}
+
+function clearAgent() {
+  agentConnection = null;
+  clearAgentSnippets();
+  $("agent-status").textContent = "";
+  $("agent-generate").disabled = true;
+  $("agent-revoke").hidden = true;
+  if (agentDialog.open) agentDialog.close();
+}
+
+function showAgentMeta(meta) {
+  $("agent-revoke").hidden = !meta;
+  $("agent-generate").disabled = false;
+  const date = new Intl.DateTimeFormat(i18n.language, { dateStyle: "short", timeStyle: "short" });
+  $("agent-status").textContent = meta ? t("agent.active", {
+    expires: date.format(meta.expires * 1000),
+    used: meta.last_used == null ? t("agent.never") : date.format(meta.last_used * 1000),
+  }) : t("agent.inactive");
+}
+
+async function openAgent(kind, id) {
+  clearAgent();
+  const connection = { kind, id, session: state?.csrf };
+  if (!agentIsLive(connection)) return;
+  agentConnection = connection;
+  agentDialog.showModal();
+  try {
+    const query = new URLSearchParams({ target_kind: kind, target_id: id });
+    const data = await api("agent/token?" + query);
+    if (agentConnection === connection && agentIsLive(connection)) showAgentMeta(data.token);
+  } catch (error) {
+    if (agentConnection === connection) $("agent-feedback").textContent = error.message;
+  }
+}
+
+function showAgentSnippets(url, token) {
+  const group = $("agent-values");
+  for (const [label, value] of [
+    ["claude", claudeCodeCommand(url, token)], ["json", mcpClientJson(url, token)],
+    ["url", url], ["token", token],
+  ]) {
+    const heading = el("h3", t("agent." + label));
+    const code = el("pre", value);
+    const copy = el("button", t("agent.copy"));
+    copy.onclick = async () => {
+      const connection = agentConnection;
+      try {
+        await navigator.clipboard.writeText(code.textContent);
+        if (agentConnection === connection) $("agent-feedback").textContent = t("agent.copied");
+      } catch {
+        if (agentConnection !== connection) return;
+        const range = document.createRange();
+        range.selectNodeContents(code);
+        window.getSelection().removeAllRanges();
+        window.getSelection().addRange(range);
+        $("agent-feedback").textContent = t("agent.copy_failed");
+      }
+    };
+    group.append(heading, code, copy);
+  }
+  $("agent-snippets").hidden = false;
+}
+
+async function changeAgent(revoke) {
+  const connection = agentConnection;
+  if (!connection || !agentIsLive(connection)) return clearAgent();
+  clearAgentSnippets();
+  $("agent-generate").disabled = $("agent-revoke").disabled = true;
+  try {
+    const response = await api("agent/token" + (revoke ? "/revoke" : ""), {
+      target_kind: connection.kind, target_id: connection.id,
+    });
+    if (agentConnection !== connection || !agentIsLive(connection)) return;
+    showAgentMeta(revoke ? null : response.meta);
+    if (!revoke) showAgentSnippets(response.mcp_url, response.token);
+  } catch (error) {
+    if (agentConnection === connection) $("agent-feedback").textContent = error.message;
+  } finally {
+    if (agentConnection === connection) $("agent-generate").disabled = $("agent-revoke").disabled = false;
+  }
+}
+
+$("bay-agent").onclick = () => openAgent("quest", state?.run?.id);
+$("agent-close").onclick = clearAgent;
+$("agent-generate").onclick = () => changeAgent(false);
+$("agent-revoke").onclick = () => changeAgent(true);
+agentDialog.addEventListener("cancel", (event) => {
+  event.preventDefault();
+  clearAgent();
+});
+agentDialog.addEventListener("close", () => { if (!agentDialog.open) clearAgent(); });
+
 function screen(id) {
+  if (agentConnection && ((agentConnection.kind === "quest" ? "bay" : "labs") !== id)) clearAgent();
   closeNavigation();
   window.scrollTo(0, 0);
   for (const link of document.querySelectorAll("[data-screen]")) {
@@ -301,6 +411,7 @@ $("login-form").onsubmit = (e) => {
 };
 $("logout").onclick = () =>
   action(async () => {
+    clearAgent();
     await api("logout", {});
     state = null;
     clearProfileStats();
@@ -786,6 +897,7 @@ $("exam-random").onclick = () => {
 };
 $("stop").onclick = async () => {
   if (!confirm(t("quest.stop_confirm"))) return;
+  clearAgent();
   if (await action(() => api("stop", {}))) {
     disposeTerminals();
     screen("bay");
@@ -814,7 +926,10 @@ $("check").onclick = () =>
     const result = await api("check", {});
     lastCheck = { run: result.id, ...result.check_result };
   });
-$("reset").onclick = () => action(() => api("reset", {}));
+$("reset").onclick = () => {
+  clearAgent();
+  return action(() => api("reset", {}));
+};
 $("hint").onclick = () => action(() => api("hint", {}));
 function renderQuestions(questions, parent, completed) {
   for (const question of questions) {
@@ -1019,6 +1134,7 @@ function renderQuest() {
   $("bay-summary").hidden = view.active || view.preparing;
   $("bay-grid").hidden = !view.active && !view.preparing;
   $("bay-title").hidden = !r || !q;
+  $("bay-agent").hidden = !agentButtonVisible(r && { ...r, kind: "quest" });
   $("stop").hidden = !view.showStop;
   $("bay-replay").hidden = !view.showReplay;
   $("bay-last-attempt").hidden = !view.finished;
@@ -1487,7 +1603,11 @@ async function refresh() {
   try {
     const previousSession = state?.csrf;
     state = await api("state");
-    if (previousSession !== state.csrf) clearProfileStats();
+    if (previousSession !== state.csrf) {
+      clearAgent();
+      clearProfileStats();
+    }
+    if (agentConnection && !agentIsLive(agentConnection)) clearAgent();
     if (!state.user.admin || previousSession !== state.csrf) clearMetrics();
     renderBuildInfo();
     renderSidebar();
@@ -1513,6 +1633,7 @@ async function refresh() {
   } catch (e) {
     if (!state || e.status === 401) {
       state = null;
+      clearAgent();
       clearProfileStats();
       clearMetrics();
       updateInfo = null;
@@ -1717,6 +1838,7 @@ function renderLabs() {
     list.append(card);
   }
   const lab = saved.find((item) => item.id === selectedLab);
+  if (agentConnection?.kind === "lab" && agentConnection.id !== lab?.id) clearAgent();
   $("lab-profiles").hidden = Boolean(lab);
   $("lab-workspace").hidden = !lab;
   if (!lab) return;
@@ -1733,8 +1855,15 @@ function renderLabs() {
     if (name === "delete" || name === "reset") button.className = "danger";
     button.onclick = () => {
       if ((name === "reset" || name === "delete") && !confirm(t("lab.confirm." + name))) return;
+      if (agentConnection?.id === lab.id) clearAgent();
       void labOperation(() => api("labs/" + lab.id, { action: name, confirmation: lab.id }));
     };
+    actions.append(button);
+  }
+  if (agentButtonVisible({ ...lab, kind: "lab" })) {
+    const button = el("button", t("agent.button"));
+    button.id = "lab-agent";
+    button.onclick = () => openAgent("lab", lab.id);
     actions.append(button);
   }
   $("lab-help").replaceChildren(el("h3", t("lab.files")), el("p", t("lab.files_help")));
