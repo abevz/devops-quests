@@ -5,7 +5,8 @@ function shellArgument(value) {
 export function claudeCodeCommand(mcpUrl, token) {
   const header = "Authorization: Bearer " + token;
   const quotedHeader = /^dqa_[\w-]+$/.test(token) ? '"' + header + '"' : shellArgument(header);
-  return "claude mcp add --transport http devops-quests " + shellArgument(mcpUrl) + " --header " + quotedHeader;
+  return "claude mcp remove devops-quests 2>/dev/null || true; " +
+    "claude mcp add --transport http devops-quests " + shellArgument(mcpUrl) + " --header " + quotedHeader;
 }
 
 export function mcpClientJson(mcpUrl, token) {
