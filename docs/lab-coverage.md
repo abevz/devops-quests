@@ -7,11 +7,11 @@ full reference are separate learning routes. Scripts may deliberately fail a
 command and verify its exact exit/result rather than treating any error as proof.
 
 The [machine-readable map](../labs/coverage.yaml) accounts for every fenced block
-in the 29 source snapshots, including output and diagrams. A block mapping is
+in the 29 source snapshots, including recorded output. A block mapping is
 provenance, **not** a claim that every historical command was executed verbatim.
 Paths, fixture names, cached provider/image identities and dynamic IDs are adapted
 to the owned Lab. Actual execution evidence belongs in the validation report and
-smoke logs. Historical outputs and diagrams are not runnable tests.
+smoke logs. Historical outputs are not runnable tests.
 
 | Guide | Profile | Short example | Full experiment | Observation / boundary |
 |---|---|---|---|---|
