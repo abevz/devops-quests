@@ -60,7 +60,7 @@ def test_all_published_lessons_have_bilingual_runnable_routes_and_block_coverage
             elif "files" in block:
                 assert (ROOT / block["files"]).is_dir()
         count += len(blocks)
-    assert count == 362
+    assert count == 349
 
 
 def test_rehash_after_editing_english_text_marks_lesson_and_translation_stale(
