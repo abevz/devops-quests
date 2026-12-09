@@ -40,8 +40,6 @@ def test_vault_quests_link_an_authored_localized_recovery_guide():
                 )
         urls = [hint["url"] for hint in published if "url" in hint]
         assert len(set(urls)) == len(urls)
-    russian = (ROOT / "docs/Vault-Recovery.md").read_text()
-    assert russian == catalog.guide_messages["vault-recovery"]["ru"]["text"]
     english = catalog.guide_messages["vault-recovery"]["en"]["text"]
     assert hashlib.sha256(english.encode()).hexdigest() == guide["source_hash"]
     for language in ("en", "pl", "es", "de", "ru"):

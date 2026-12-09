@@ -1,32 +1,31 @@
-heading: Recuperación de cargas de Kubernetes
-text: |
-  # Recuperación de cargas de Kubernetes
+heading: Recuperación de cargas de trabajo de Kubernetes
+text: |-
+  # Recuperación de cargas de trabajo de Kubernetes
 
-  Usa la bahía desechable. Un controlador crea Pods desde una plantilla; cambios y disponibilidad necesitan tiempo. Inspecciona entradas suministradas y definiciones actuales antes de modificar objetos; después espera y verifica Pods y respuestas reales.
+  ## Sigue el controlador hasta el Pod actual
 
-  ## Contenedores init y sidecars nativos
+  Un controlador crea Pods a partir de una plantilla. Empieza por la plantilla deseada, localiza los Pods bajo el control de ese controlador y comprueba qué hacen sus contenedores actuales. Usa `kubectl get pods` y `kubectl describe pod` en el entorno de prácticas para leer estados y eventos.
 
-  Los contenedores init ordinarios de `initContainers` se ejecutan en orden y deben terminar antes de iniciar los contenedores normales de la aplicación. Un sidecar nativo es un contenedor init con `restartPolicy: Always`; puede seguir ejecutándose junto a la aplicación. Su `startupProbe` puede bloquear el siguiente contenedor. Los contenedores pueden intercambiar archivos mediante un `emptyDir` compartido que dura lo que el Pod. Usa `kubectl get pods` y `kubectl describe pod` para inspeccionar estados y eventos; compara probe, comandos y volúmenes con `board.yaml`. Un proceso en ejecución por sí solo no demuestra que la aplicación pueda leer su entrada.
+  | Carga de trabajo | Qué necesita el controlador | Qué comprobar en la carga activa |
+  |---|---|---|
+  | Inicialización ordenada | Los contenedores ordinarios de `initContainers` deben terminar correctamente y en orden. Un sidecar nativo usa `restartPolicy: Always`; su `startupProbe` puede retrasar el inicio del contenedor siguiente. | Compara el comando de copia de `prepare`, la sonda y los montajes compartidos de `emptyDir` en `board.yaml`. Comprueba la entrada en el Pod actual y luego la respuesta del Service. |
+  | Despliegue de Deployment | `Recreate` elimina los Pods anteriores antes de crear sus sustitutos. `RollingUpdate` limita la sustitución con `maxUnavailable` y `maxSurge`. | Compara revisiones, réplicas listas, resultados de las sondas y una solicitud a través del Service. |
+  | Ubicación de DaemonSet | Un `nodeSelector` delimita qué nodos reciben un Pod. | Contrasta las etiquetas de nodo con `relay.yaml`, y confirma el propietario del Pod, el nodo, la disponibilidad y la respuesta real. Conserva la identidad sin privilegios de root, seccomp y las restricciones de capacidades. |
+  | Programación de CronJob | Suspenderlo bloquea la programación futura. La política de concurrencia controla el solapamiento. Los Jobs existentes mantienen su especificación original al cambiar la plantilla. | Inspecciona los Jobs del CronJob y sus Pods. Comprueba por separado los plazos, los límites de reintentos y la terminación del contenedor de trabajo. |
 
-  ## Rollout y rollback de Deployment
+  ## Inspecciona las revisiones, el despliegue y la ubicación
 
-  Un Deployment gestiona réplicas y revisiones de la plantilla del Pod. `Recreate` elimina los Pods antiguos antes de sustituirlos; `RollingUpdate` controla la sustitución con `maxUnavailable` y `maxSurge`. Inspecciona `kubectl rollout history deployment/board` y el `healthy-revision` suministrado antes de revertir con `kubectl rollout undo deployment/board --to-revision=N`, reemplazando N por la revisión registrada. Espera con `kubectl rollout status deployment/board --timeout=90s` y comprueba disponibilidad y respuesta del servicio. Compara el UID activo con `original-deployment-uid` para confirmar que la reversión conservó el Deployment original. El número de réplicas listas no garantiza por sí solo un servicio ininterrumpido.
+  Consulta `kubectl rollout history deployment/board` y compara la salida con `healthy-revision` antes de usar `kubectl rollout undo deployment/board --to-revision=N` con la revisión registrada. Espera con `kubectl rollout status deployment/board --timeout=90s`, comprueba la respuesta y compara el UID de Deployment con `original-deployment-uid`.
 
-  ## Ubicación de DaemonSet
+  Para la ubicación, ejecuta `kubectl get nodes --show-labels` y después `kubectl rollout status daemonset/relay --timeout=90s` tras ajustar la plantilla. Usa las etiquetas actuales de los nodos como evidencia. Compara los recuentos de réplicas deseadas, listas y disponibles con el nodo esperado.
 
-  Un DaemonSet crea un Pod en cada nodo elegible. Un `nodeSelector` limita la selección; inspecciona `kubectl get nodes --show-labels` y el `relay.yaml` suministrado. No cambies las etiquetas de nodos para forzar una coincidencia. Espera con `kubectl rollout status daemonset/relay --timeout=90s`, compara los números desired, ready y available e inspecciona propietario y nodo del Pod. Comprueba la respuesta tanto del Pod como del Service. La seguridad del Pod en el manifiesto, incluidos ejecución non-root, seccomp y capabilities, sigue siendo importante con una ubicación correcta.
+  ## Reconoce dónde se detuvo la recuperación
 
-  Referencias: [init y sidecars nativos](https://kubernetes.io/docs/concepts/workloads/pods/sidecar-containers/), [Deployments](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/), [DaemonSets](https://kubernetes.io/docs/concepts/workloads/controllers/daemonset/).
+  Un sidecar en ejecución aún puede estar esperando datos de entrada. Revisa su sonda de arranque y ambos montajes antes de cambiar el Service. Si las réplicas están listas pero las solicitudes fallan, compara la ruta HTTP y el puerto de la sonda de disponibilidad con el proceso que recibe el tráfico. Si se completó un Job, comprueba su propietario y la siguiente ejecución programada antes de dar por verificada la programación recurrente.
 
-  En el ejercicio 101, un contenedor init normal debe terminar antes de la inicialización posterior; un sidecar nativo es un contenedor init reiniciable que puede seguir ejecutándose. Corrige la ruta de entrada de `prepare`, conserva watcher y el orden de los volúmenes, y comprueba el estado del Pod, el heartbeat no vacío y la respuesta de board. Configura `prepare` para copiar `/input/route` a `/shared/route` y conserva la startup probe del watcher `test -s /shared/heartbeat`. La probe usa `periodSeconds: 1` y `failureThreshold: 10`; un Pod sin marca de eliminación debe tener prepare exitoso, watcher iniciado y ejecutándose y un contenedor normal listo. Comprueba que `board:8080/route` devuelve `north-101`; la comprobación del heartbeat no demuestra que usara ese mismo Pod.
+  Documentación: [Sidecars nativos](https://kubernetes.io/docs/concepts/workloads/pods/sidecar-containers/) · [Deployments](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/) · [DaemonSets](https://kubernetes.io/docs/concepts/workloads/controllers/daemonset/).
 
-  En el ejercicio 102, usa la revisión sana registrada para deshacer la plantilla de Pod rota. La estrategia del Deployment es un campo separado: configura los límites RollingUpdate indicados, conserva UID y dos réplicas, y verifica disponibilidad y respuesta. En la etapa siguiente repara la readiness probe conservando el contenido nuevo. Un presupuesto unavailable cero por sí solo no garantiza ausencia de interrupción. Usa `maxUnavailable: 0` y `maxSurge: 1` numéricos; las respuestas esperadas son `north-102` y luego `north-102-v3`. El puerto HTTP de readiness debe ser `8080`.
-
-  Un CronJob programa una plantilla Job. La suspensión afecta a programaciones futuras; la concurrencia controla Jobs solapados de ese controlador. Cambiar la plantilla no cambia Jobs existentes. Inspecciona ejecuciones vinculadas al controlador; un Job manual solo no demuestra programación recurrente. Horario, zona, plazos e historial son ajustes separados.
-
-  La estrategia progresiva controla el número de reemplazos. La sonda de readiness determina qué Pods pueden servir. Sigue su ruta HTTP por separado del Service que recibe tráfico.
-
-  Un Job actual y la plantilla de un controlador gobiernan ejecuciones diferentes. Reintentos, plazo y reinicios del contenedor limitan fallos distintos. Construye la ejecución futura desde la carga observada y revisa política y cadena de propiedad Job/Pod. Una condición terminal sin el fallo previsto del worker es evidencia incompleta. Son observaciones actuales, no un historial completo.
+  ## Comprobaciones de inicialización y sidecar nativo
 
   ### Copia al volumen compartido {#q101-prepare-copy}
 
@@ -140,6 +139,8 @@ text: |
   command -v python3; kubectl get deployment board -o name
   ```
 
+  ## Comprobaciones del despliegue de Deployment
+
   ### Estrategia de actualización gradual {#q102-rolling-strategy}
 
   El Deployment puede seguir usando Recreate, que quita los Pods existentes antes del reemplazo. Verifique que la estrategia activa sea RollingUpdate.
@@ -227,6 +228,8 @@ text: |
   ```bash
   command -v python3; kubectl get service board -o name
   ```
+
+  ## Comprobaciones de ubicación y disponibilidad de DaemonSet
 
   ### Ubicación de relay en el nodo del entorno {#q103-relay-bay-placement}
 
@@ -380,6 +383,8 @@ text: |
   kubectl exec daemonset/relay -- wget -qO- -T 3 http://relay:8080
   ```
 
+  ## Comprobaciones de programación de CronJob y de los Jobs
+
   ### CronJob suspendido {#q104-cronjob-suspension}
 
   El CronJob puede seguir suspendido. Revise route-audit y configure suspend: false explícitamente para permitir próximas ejecuciones.
@@ -483,4 +488,8 @@ text: |
   ```bash
   command -v python3; kubectl get cronjob route-audit -o name
   ```
-source_hash: 752dc6994863dc84e1562a0e3f1db595754e875c70de1b7a62182c5881e9d571
+
+  ## En las misiones
+
+  La misión 101 comprueba que `prepare` copia de `/input/route` a `/shared/route`, que el watcher usa la condición de arranque `test -s /shared/heartbeat` con `periodSeconds: 1` y `failureThreshold: 10`, y que `board:8080/route` devuelve `north-101`. La 102 conserva el UID de Deployment y dos réplicas al restaurar el servicio con valores numéricos `maxUnavailable: 0` y `maxSurge: 1`. La primera etapa espera `north-102`. La segunda conserva `north-102-v3` y corrige el puerto de disponibilidad a `8080`. La 103 comprueba relay en el nodo previsto. La 104 contrasta la plantilla programada con los Jobs del controlador y sus Pods reales.
+source_hash: 21b52f545721effad2f343f131dd7be72b63732d101fb17cddbf954a31a5fffc

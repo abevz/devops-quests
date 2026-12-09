@@ -1,395 +1,670 @@
 heading: Dane, tożsamość i bezpieczne sprzątanie
-text: |
-  # Dane, tożsamość i bezpieczne sprzątanie
+text: '# Cykl życia pamięci masowej, tożsamość i bezpieczne porządki
 
-  Tożsamość claim, działający proces i bajty wolumenu to różne dowody. Zachowaj znany zestaw źródłowy podczas ustalania użytecznej pojemności celu. Zastąpienie procesu samo nie przywraca brakujących plików, a związanie claim nie potwierdza ich zawartości. Definicje claim w namespace, montowania Poda i rzeczywiste pliki łączą tożsamość pamięci z wynikiem aplikacji bez zakładania dostępu do katalogu całego klastra.
 
-  Stateful discovery łączy governing headless Service, ordinal Pod i zachowany claim. Gotowość nie dowodzi właściwego listenera. Niezależny odbiorca sieciowy musi rozwiązać ordinal we właściwym namespace i publikować bieżącą odpowiedź bez montowania claim źródła. Porównuj tożsamość, właściciela, sufiks resolvera i oba interfejsy; to bieżące obserwacje, nie historia żądań.
+  ## Ustal, co musi przetrwać
 
-  PersistentVolume (PV) i PersistentVolumeClaim (PVC) są różnymi obiektami. Polityka odzyskiwania PV `Retain` zachowuje wolumen do ręcznego odzyskania po usunięciu claimu; domyślna polityka StorageClass nie zmienia wstecz istniejącego PV. W zadaniu odzyskiwania przeczytaj `volume-contract.json` i `original-claim-uid`, sprawdź usunięcie starego claimu i użyj warunków UID z dostarczonymi wartościami przed usunięciem starego odwołania do claimu. Poczekaj na związanie nowego claimu. Ten lokalny wolumen ćwiczeniowy nie jest kopią poza hostem.
 
-  Punkt odtwarzania obejmuje wszystkie magazyny uczestniczące w transakcji aplikacji. Dwie osobno poprawne kopie mogą łączyć różne generacje, gdy zapisujący proces publikuje pliki kolejno. Poznaj protokół checkpointu i porównuj znaczniki, generacje i sumy zamiast ufać samemu powodzeniu kopiowania. Pierwotne archiwum statycznego rejestru pozostaje oddzielną kontrolą integralności. Podczas odtwarzania porównaj wybrany checkpoint z zamontowanymi plikami i odpowiedziami bieżących odbiorców, zachowując tożsamość PVC i obciążeń. Ten ograniczony protokół syntetyczny nie zastępuje kopii działającej bazy danych.
+  | Sytuacja | Pierwsza obserwacja | Weryfikacja |
 
-  Finalizer oznacza obowiązek sprzątania, a nie tylko flagę blokującą usunięcie. Wycofanie może obejmować odbiorców, których szablony nadal wskazują starą konfigurację. Istniejące Pody mogą zachować projektowane bajty po usunięciu źródła; nie zapewnia to uruchomienia nowego Poda. Śledź powiązania po UID, czas życia następcy i źródła w szablonach oraz bieżących Podach. Niezależne dane kontrolne muszą przetrwać. Bieżące kontrole potwierdzają tożsamość, dostarczanie i brak obiektów, nie pełną kolejność poprzednich poleceń.
+  |---|---|---|
 
-  Źródła: [StatefulSet](https://kubernetes.io/docs/concepts/workloads/controllers/statefulset/), [polityka odzyskiwania PV](https://kubernetes.io/docs/tasks/administer-cluster/change-pv-reclaim-policy/), [finalizery](https://kubernetes.io/docs/concepts/overview/working-with-objects/finalizers/).
+  | StatefulSet zastępuje Pod o określonym numerze porządkowym | Sprawdź tożsamość kontrolera, headless Service, numer porządkowy i istniejący claim. | Zastępczy Pod montuje zachowany claim. Niezależny klient rozwiązuje nazwę tego Poda i zwraca jego bieżącą odpowiedź, nie montując claimu. |
 
-  Dla zadania 111 sprawdź zachowane źródło i kontrakt odbiorcy:
+  | Zachowany wolumen musi zostać przypisany do zastępczego claimu | Porównaj UID PV, politykę odzyskiwania i UID starego claimu z kontraktem. Potwierdź, że stary claim został usunięty. | Dostarczone warunki wstępne oparte na UID chronią zmianę odwołania do starego claimu. Zastępczy PVC wiąże się z tym samym PV, a workload udostępnia zachowane dane. |
+
+  | Archiwum musi odtworzyć spójny punkt kontrolny | Sprawdź archiwum rejestru i porównaj znaczniki transakcji, generacje oraz sumy we wszystkich plikach punktu kontrolnego. | Zachowaj oryginalne archiwum bez zmian. Porównaj pliki widoczne na podmontowanych wolumenach po odtworzeniu i bieżące odpowiedzi obu aplikacji, zachowując tożsamość workloadu i claimu. |
+
+  | Stary rekord konfiguracji jest wycofywany | Odczytaj kontrakt porządków i prześledź powiązania przypisane do UID, odwołania w szablonach oraz bieżącego odbiorcę. | Przed wycofaniem starego źródła sprawdź, czy bieżący odbiorca montuje niezależny następca i zwraca oczekiwany fingerprint. Zachowane dane sterujące i wymagane tożsamości muszą przetrwać. |
+
+
+  Przypisany PVC potwierdza powiązanie. Montowanie i bajty pliku potwierdzają odzyskanie danych. PV z polityką `Retain` zachowuje dane po usunięciu claimu. Zmiana domyślnego StorageClass nie aktualizuje istniejącego PV. Finalizery oznaczają pozostałe zadania porządkowe: usunięte źródło może pozostawić wcześniejszą projekcję w starszym Podzie, dopóki nie zostanie zastąpiony jego rzeczywisty odbiorca.
+
+
+  ## Sprawdź źródło i zweryfikuj, co widzą odbiorcy
+
+
+  Odczytaj kontrakt wykrywania i sprawdź ustawienia resolvera oraz claimu Poda o określonym numerze porządkowym:
+
 
   ```sh
+
   cd ~/quest
+
   cat discovery-contract.json
+
   kubectl get statefulset,pvc,service,pods -o yaml
+
   kubectl exec shelf-0 -c worker -- cat /etc/resolv.conf
+
   ```
 
-  W zadaniu 124 sprawdź PV:
+
+  Podczas sprawdzania odzyskiwania claimu użyj wolumenu wskazanego w kontrakcie:
+
 
   ```sh
+
   volume=$(jq -r .volume volume-contract.json)
+
   kubectl get pv "$volume" -o yaml
+
   ```
 
-  Dla zadania 128 sprawdź format checkpointu i porównaj oba magazyny z zapisanymi wpisami. Archiwum może przejść kontrolę integralności, a nadal łączyć niezgodne generacje aplikacji:
+
+  W przypadku punktu kontrolnego porównaj archiwum rejestru i archiwa punktu kontrolnego z bieżącymi danymi w plikach oraz odpowiedziami aplikacji:
+
 
   ```sh
+
   cd ~/quest
+
   cat checkpoint-contract.json
+
   tar tf ledger.tar
+
   tar xOf ledger.tar ledger.txt | sha256sum
+
   tar tf checkpoint.tar
+
   tar xOf checkpoint.tar orders.tsv
+
   tar xOf checkpoint.tar summary.json
+
   kubectl get deployment,pvc,pods -o yaml
+
   kubectl exec deployment/client -- wget -qO- -T 3 http://ledger:8080/orders.tsv
+
   kubectl exec deployment/client -- wget -qO- -T 3 http://summary:8080/summary.json
+
   ```
 
-  Dla zadania 129 sprawdź kontrakty wycofania i metadane bez wyświetlania danych Secret. Śledź odwołania odbiorców i odciski bieżących montowań oddzielnie od finalizera; sprawne stare Pody nie wystarczają do potwierdzenia bezpiecznego wycofania.
+
+  Poprawny hash pliku może współistnieć z niespójną parą punktów kontrolnych. Przed odtwarzaniem porównaj znaczniki transakcji obu zestawów. Podczas odzyskiwania wstrzymaj komponent zapisujący i sprawdź bieżące montowania oraz odpowiedzi komponentów odczytujących.
+
+
+  Przy wycofywaniu konfiguracji sprawdź powiązania i odwołania workloadów, nie wyświetlając danych Secret:
+
 
   ```sh
+
   cat cleanup-contract.json retirement-contract.json
-  kubectl get configmap,secret -o json | jq '.items[] | {kind,name:.metadata.name,uid:.metadata.uid,parentUID:.metadata.labels["training.devops-quests.local/parent-uid"],owners:.metadata.ownerReferences,deleting:.metadata.deletionTimestamp}'
-  kubectl get deployments -o json | jq '.items[] | {name:.metadata.name,uid:.metadata.uid,volumes:.spec.template.spec.volumes,mounts:[.spec.template.spec.containers[] | {name,volumeMounts}]}'
+
+  kubectl get configmap,secret -o json | jq ''.items[] | {kind,name:.metadata.name,uid:.metadata.uid,parentUID:.metadata.labels["training.devops-quests.local/parent-uid"],owners:.metadata.ownerReferences,deleting:.metadata.deletionTimestamp}''
+
+  kubectl get deployments -o json | jq ''.items[] | {name:.metadata.name,uid:.metadata.uid,volumes:.spec.template.spec.volumes,mounts:[.spec.template.spec.containers[] | {name,volumeMounts}]}''
+
   kubectl get pods -o wide
+
   ```
+
+
+  Jeśli zdrowy Pod nadal odczytuje stara projekcja, osobno sprawdź szablon i bieżący Pod. Potwierdź, że obecny odbiorca odczytuje następnik, a niezależne dane sterujące nadal mają pierwotną tożsamość i fingerprint.
+
+
+  Dokumentacja: [StatefulSety](https://kubernetes.io/docs/concepts/workloads/controllers/statefulset/) · [Polityka odzyskiwania PV](https://kubernetes.io/docs/tasks/administer-cluster/change-pv-reclaim-policy/) · [Finalizery](https://kubernetes.io/docs/concepts/overview/working-with-objects/finalizers/).
+
+
+  ## Kontrola numeru porządkowego i claimu
 
 
   ### Pierwotna tożsamość StatefulSetu {#q111-shelf-retained-controller}
 
+
   StatefulSet mógł zostać odtworzony pod pierwotną nazwą, co trwale zmienia UID. Porównaj bieżący UID z zamrożonym przed zmianą szablonu kontrolera.
 
+
   ```bash
-  kubectl get statefulset shelf -o jsonpath='{.metadata.uid}'
+
+  kubectl get statefulset shelf -o jsonpath=''{.metadata.uid}''
+
   ```
+
 
   ### Pierwotny PVC dziennika {#q111-shelf-retained-ledger-claim}
 
+
   PVC dziennika mógł zostać odtworzony lub być nieczytelny. Porównaj UID ledger-shelf-0 z pierwotnym zapisem i zachowaj PVC podczas naprawy.
 
+
   ```bash
-  kubectl get pvc ledger-shelf-0 -o jsonpath='{.metadata.uid}'
+
+  kubectl get pvc ledger-shelf-0 -o jsonpath=''{.metadata.uid}''
+
   ```
+
 
   ### Zastąpienie poda porządkowego {#q111-shelf-ordinal-replacement}
 
+
   Pod porządkowy może nadal mieć pierwotny UID mimo zmiany szablonu. Poczekaj na zastąpienie shelf-0 przy zachowaniu jego nazwy i stałego PVC.
 
+
   ```bash
-  kubectl get pod shelf-0 -o jsonpath='{.metadata.uid}'
+
+  kubectl get pod shelf-0 -o jsonpath=''{.metadata.uid}''
+
   ```
+
 
   ### Montowanie dziennika {#q111-shelf-ledger-mount}
 
+
   Kontener worker może używać innego montowania, podścieżki lub trybu tylko do odczytu. Sprawdź jedyne pełne zapisywalne montowanie ledger w /data w kontenerze worker.
 
+
   ```bash
-  kubectl get statefulset shelf -o json | jq '.spec.template.spec.containers[] | select(.name == "worker") | .volumeMounts'
+
+  kubectl get statefulset shelf -o json | jq ''.spec.template.spec.containers[] | select(.name == "worker") | .volumeMounts''
+
   ```
+
+
+  ## Kontrola zachowanego wolumenu
 
 
   ### Nazwa wolumenu w kontrakcie {#q124-pv-contract-volume}
 
+
   Sprawdź, czy dostarczony kontrakt zawiera nazwę wolumenu.
 
+
   ```bash
+
   jq -er .volume /run/dq/facts/0/volume-contract.json
+
   ```
+
 
   ### UID pierwotnego PV w kontrakcie {#q124-pv-contract-uid}
 
+
   Sprawdź, czy dostarczony kontrakt zawiera UID pierwotnego PV.
 
+
   ```bash
+
   jq -er .pv_uid /run/dq/facts/0/volume-contract.json
+
   ```
+
 
   ### Bieżąca tożsamość PV {#q124-pv-live-identity}
 
+
   PV zapisany w kontrakcie może nie istnieć lub mieć inny UID. Porównaj bieżący UID z pv_uid w volume-contract.json.
 
+
   ```bash
-  contract=/run/dq/facts/0/volume-contract.json; volume=$(jq -er .volume "$contract"); jq -er .pv_uid "$contract"; kubectl get pv "$volume" -o jsonpath='{.metadata.uid}'
+
+  contract=/run/dq/facts/0/volume-contract.json; volume=$(jq -er .volume "$contract"); jq -er .pv_uid "$contract"; kubectl get pv "$volume" -o jsonpath=''{.metadata.uid}''
+
   ```
+
 
   ### Klasa pamięci masowej PV {#q124-pv-storage-class}
 
+
   PV może mieć inną wartość storageClassName. Porównaj ją z volume w volume-contract.json.
 
+
   ```bash
-  volume=$(jq -er .volume /run/dq/facts/0/volume-contract.json); printf '%s\n' "$volume"; kubectl get pv "$volume" -o jsonpath='{.spec.storageClassName}'
+
+  volume=$(jq -er .volume /run/dq/facts/0/volume-contract.json); printf ''%s\n'' "$volume"; kubectl get pv "$volume" -o jsonpath=''{.spec.storageClassName}''
+
   ```
+
 
   ### Polityka Retain w PV {#q124-pv-retain-policy}
 
+
   W PV może brakować polityki odzyskiwania Retain. Sprawdź bieżącą politykę przed zmianą PVC.
 
+
   ```bash
-  volume=$(jq -er .volume /run/dq/facts/0/volume-contract.json); kubectl get pv "$volume" -o jsonpath='{.spec.persistentVolumeReclaimPolicy}'
+
+  volume=$(jq -er .volume /run/dq/facts/0/volume-contract.json); kubectl get pv "$volume" -o jsonpath=''{.spec.persistentVolumeReclaimPolicy}''
+
   ```
+
 
   ### Bieżąca faza PV {#q124-pv-bound-phase}
 
+
   PV może nadal czekać na pasujący PVC. Sprawdź, czy jego bieżąca faza to Bound.
 
+
   ```bash
-  volume=$(jq -er .volume /run/dq/facts/0/volume-contract.json); kubectl get pv "$volume" -o jsonpath='{.status.phase}'
+
+  volume=$(jq -er .volume /run/dq/facts/0/volume-contract.json); kubectl get pv "$volume" -o jsonpath=''{.status.phase}''
+
   ```
+
 
   ### Odwołanie do bieżącego PVC {#q124-pv-current-claimref}
 
+
   PV może nadal odwoływać się do wcześniejszego PVC ledger. Porównaj claimRef.uid z UID bieżącego PVC ledger.
 
+
   ```bash
-  volume=$(jq -er .volume /run/dq/facts/0/volume-contract.json); kubectl get pv "$volume" -o jsonpath='{.spec.claimRef.uid}'; kubectl get pvc ledger -o jsonpath='{.metadata.uid}'
+
+  volume=$(jq -er .volume /run/dq/facts/0/volume-contract.json); kubectl get pv "$volume" -o jsonpath=''{.spec.claimRef.uid}''; kubectl get pvc ledger -o jsonpath=''{.metadata.uid}''
+
   ```
+
 
   ### Pierwotny PVC ledger {#q124-pv-original-claim}
 
+
   PVC ledger może nie istnieć lub mógł już zostać zastąpiony. Na tym etapie jego UID musi być zgodny z original-claim-uid.
 
+
   ```bash
-  cat /run/dq/facts/0/original-claim-uid; kubectl get pvc ledger -o jsonpath='{.metadata.uid}'
+
+  cat /run/dq/facts/0/original-claim-uid; kubectl get pvc ledger -o jsonpath=''{.metadata.uid}''
+
   ```
+
 
   ### Nowy PVC ledger {#q124-pv-replacement-claim}
 
+
   Nowy PVC ledger może nie istnieć lub nadal może istnieć pierwotny PVC. Na tym etapie porównaj jego UID z original-claim-uid i potwierdź, że się różnią.
 
+
   ```bash
-  cat /run/dq/facts/0/original-claim-uid; kubectl get pvc ledger -o jsonpath='{.metadata.uid}'
+
+  cat /run/dq/facts/0/original-claim-uid; kubectl get pvc ledger -o jsonpath=''{.metadata.uid}''
+
   ```
+
 
   ### Dane zwracane przez board {#q124-pv-board-content}
 
+
   client może nie mieć dostępu do board:8080 lub może otrzymać inne dane. Sprawdź, czy rzeczywista odpowiedź to north-124.
 
+
   ```bash
+
   kubectl exec deployment/client -- wget -qO- -T 3 http://board:8080
+
   ```
+
+
+  ## Rejestrowanie i odtwarzanie punktu kontrolnego
 
 
   ### Wpisy w archiwum ledger {#q128-ledger-single-archive-entry}
 
+
   Archiwum może być nieczytelne lub zawierać inne wpisy. Sprawdź, czy ledger.tar zawiera dokładnie jeden zwykły, nierozrzedzony wpis ledger.txt.
 
+
   ```bash
+
   tar -tvf ledger.tar
+
   ```
+
 
   ### Skrót zarchiwizowanego pliku ledger {#q128-ledger-captured-file-hash}
 
+
   Bajty ledger.txt w archiwum mogą się różnić. Oblicz skrót strumienia z archiwum i porównaj z original-ledger.sha256.
 
+
   ```bash
+
   set -o pipefail; entry=$(tar -tf ledger.tar); tar -xOf ledger.tar "$entry" | sha256sum; cat /run/dq/facts/0/original-ledger.sha256
+
   ```
+
 
   ### Dane kontroli wykonania kopii {#q128-ledger-capture-observer}
 
+
   Kontrola zapisu mogła się zatrzymać przed zgłoszeniem warunku. Sprawdź zapisane dane i możliwość odczytu archiwum.
 
+
   ```bash
+
   test -s /run/dq/facts/0/original-ledger.sha256; test -s /run/dq/facts/0/checkpoint-identities.json; tar -tf ledger.tar
+
   ```
+
 
   ### Spójne archiwum punktu kontrolnego {#q128-checkpoint-coherent-recovery-point}
 
+
   checkpoint.tar może zawierać nieoczekiwane wpisy lub orders.tsv i summary.json z różnych generacji. Sprawdź zwykłe wpisy, zapisany znacznik, generację, trasy i sumę jednostek zamówień.
 
+
   ```bash
+
   tar -tvf checkpoint.tar; tar -tf checkpoint.tar | while IFS= read -r entry; do printf "%s\n" "$entry"; tar -xOf checkpoint.tar "$entry"; done
+
   ```
+
 
   ### Zachowane obiekty punktu kontrolnego {#q128-checkpoint-retained-objects}
 
+
   Zachowany Deployment lub PVC może nie istnieć lub został utworzony ponownie, albo zmienił się obraz worker. Porównaj bieżące tożsamości i obrazy z zapisem punktu kontrolnego.
 
+
   ```bash
-  jq '{claims,deployments}' /run/dq/facts/0/checkpoint-identities.json; kubectl get deploy,pvc -o custom-columns=KIND:.kind,NAME:.metadata.name,UID:.metadata.uid,IMAGE:.spec.template.spec.containers[*].image
+
+  jq ''{claims,deployments}'' /run/dq/facts/0/checkpoint-identities.json; kubectl get deploy,pvc -o custom-columns=KIND:.kind,NAME:.metadata.name,UID:.metadata.uid,IMAGE:.spec.template.spec.containers[*].image
+
   ```
+
 
   ### UID zachowanego PVC ledger {#q128-ledger-retained-pvc}
 
+
   PVC ledger może nie istnieć lub został utworzony ponownie. Porównaj bieżący UID PVC ledger z original-pvc-uid.
 
+
   ```bash
-  cat /run/dq/facts/0/original-pvc-uid; kubectl get pvc ledger -o jsonpath='{.metadata.uid}'
+
+  cat /run/dq/facts/0/original-pvc-uid; kubectl get pvc ledger -o jsonpath=''{.metadata.uid}''
+
   ```
+
 
   ### Dane kontroli zachowanego archiwum {#q128-ledger-retained-archive-observer}
 
+
   Kontrola zachowanego archiwum mogła się zatrzymać przed zgłoszeniem warunku. Sprawdź, czy ledger.tar i dostarczona suma są czytelne w fazie odzyskiwania.
 
+
   ```bash
+
   test -s /run/dq/facts/0/original-ledger.sha256; tar -tvf ledger.tar
+
   ```
+
 
   ### Skrót odtworzonego pliku ledger {#q128-ledger-current-file-hash}
 
+
   Odtworzony /data/ledger.txt może być nieczytelny lub zawierać inne bajty. Porównaj skrót wewnątrz Poda ledger z original-ledger.sha256.
 
+
   ```bash
+
   kubectl exec deployment/ledger -- sha256sum /data/ledger.txt; cat /run/dq/facts/0/original-ledger.sha256
+
   ```
+
 
   ### Skrót pliku ledger zwracanego przez HTTP {#q128-ledger-served-file-hash}
 
+
   client może nie odczytać pliku przez HTTP lub otrzymać inne bajty. Porównaj skrót odpowiedzi dla ledger.txt z original-ledger.sha256.
 
+
   ```bash
+
   set -o pipefail; cat /run/dq/facts/0/original-ledger.sha256; kubectl exec deployment/client -- wget -qO- -T 3 http://ledger:8080/ledger.txt | sha256sum
+
   ```
+
 
   ### Bieżący czytnicy punktu kontrolnego {#q128-checkpoint-current-readers}
 
+
   Czytnik punktu kontrolnego lub client może nie mieć dokładnie jednego bieżącego gotowego Poda z pierwotnym obrazem. Sprawdź właściciela, gotowość i żądaną liczbę replik.
 
+
   ```bash
+
   kubectl get deployment ledger summary client; kubectl get replicasets,pods -o wide
+
   ```
+
 
   ### Nieaktywny writer w fazie odzyskiwania {#q128-checkpoint-writer-quiet}
 
+
   journal-writer może mieć nadal żądaną replikę lub bieżący Pod. Sprawdź, czy podczas odzyskiwania pozostaje przy zerze i nie nadpisuje plików.
 
+
   ```bash
-  kubectl get deployment journal-writer -o jsonpath='{.spec.replicas}'; kubectl get pods -l app=journal-writer -o name
+
+  kubectl get deployment journal-writer -o jsonpath=''{.spec.replicas}''; kubectl get pods -l app=journal-writer -o name
+
   ```
+
 
   ### Montowania PVC dla odtworzonych plików {#q128-checkpoint-restored-claim-mounts}
 
+
   Odtworzona ścieżka może wskazywać niewłaściwy PVC albo być niedostępna w bieżącym Podzie. Porównaj montowanie obejmujące ścieżkę w szablonie i aktualnym Podzie z wymaganym PVC.
 
+
   ```bash
-  jq '.contract.stores[] | {deployment,claim,path}' /run/dq/facts/0/checkpoint-identities.json; kubectl get deployment ledger summary -o json | jq '.items[] | {name: .metadata.name, uid: .metadata.uid, spec: .spec.template.spec | {containers,volumes}}'; kubectl get replicaset,pod -o json | jq '.items[] | {kind,name: .metadata.name,uid: .metadata.uid,owners: .metadata.ownerReferences,containers: .spec.containers,volumes: .spec.volumes}'
+
+  jq ''.contract.stores[] | {deployment,claim,path}'' /run/dq/facts/0/checkpoint-identities.json; kubectl get deployment ledger summary -o json | jq ''.items[] | {name: .metadata.name, uid: .metadata.uid, spec: .spec.template.spec | {containers,volumes}}''; kubectl get replicaset,pod -o json | jq ''.items[] | {kind,name: .metadata.name,uid: .metadata.uid,owners: .metadata.ownerReferences,containers: .spec.containers,volumes: .spec.volumes}''
+
   ```
+
 
   ### Bajty odtworzonych plików {#q128-checkpoint-restored-file-bytes}
 
+
   Odtworzony plik może zawierać bajty z innego punktu odzyskiwania. Porównaj skróty bieżących orders.tsv i summary.json z odpowiednimi wpisami checkpoint.tar.
 
+
   ```bash
-  set -o pipefail; tar -tf checkpoint.tar | while IFS= read -r entry; do printf '%s\n' "$entry"; tar -xOf checkpoint.tar "$entry" | sha256sum; done; kubectl exec deployment/ledger -c worker -- sha256sum /data/orders.tsv; kubectl exec deployment/summary -c worker -- sha256sum /data/summary.json
+
+  set -o pipefail; tar -tf checkpoint.tar | while IFS= read -r entry; do printf ''%s\n'' "$entry"; tar -xOf checkpoint.tar "$entry" | sha256sum; done; kubectl exec deployment/ledger -c worker -- sha256sum /data/orders.tsv; kubectl exec deployment/summary -c worker -- sha256sum /data/summary.json
+
   ```
+
 
   ### Odtworzona treść zwracana przez HTTP {#q128-checkpoint-served-file-bytes}
 
+
   Czytnik może zwracać inne bajty niż archiwum. Pobierz orders.tsv i summary.json z bieżącego client i porównaj skrót każdej odpowiedzi z wpisem w checkpoint.tar.
 
+
   ```bash
-  set -o pipefail; tar -tf checkpoint.tar | while IFS= read -r entry; do printf '%s\n' "$entry"; tar -xOf checkpoint.tar "$entry" | sha256sum; done; for url in http://ledger:8080/orders.tsv http://summary:8080/summary.json; do kubectl exec deployment/client -c worker -- wget -qO- -T 2 "$url" | sha256sum; done
+
+  set -o pipefail; tar -tf checkpoint.tar | while IFS= read -r entry; do printf ''%s\n'' "$entry"; tar -xOf checkpoint.tar "$entry" | sha256sum; done; for url in http://ledger:8080/orders.tsv http://summary:8080/summary.json; do kubectl exec deployment/client -c worker -- wget -qO- -T 2 "$url" | sha256sum; done
+
   ```
+
 
   ### Dane kontroli odzyskiwania {#q128-checkpoint-restore-observer}
 
+
   Kontrola odzyskiwania mogła się zatrzymać przed zgłoszeniem warunku. Sprawdź zapisane tożsamości, bieżące obciążenia i dostęp do archiwum odzyskiwania.
 
+
   ```bash
+
   test -s /run/dq/facts/0/checkpoint-identities.json; kubectl get deployments,replicasets,pods; tar -tf checkpoint.tar
+
   ```
+
+
+  ## Kontrola wycofywania konfiguracji
+
 
   ### Odczyt wycofywanej konfiguracji przez API {#q129-retired-config-query}
 
+
   Zapytanie API o ConfigMap station mogło się nie powieść. Ponów odczyt w przestrzeni nazw ćwiczenia i sprawdź błąd kubectl.
 
+
   ```bash
+
   kubectl get configmap station --ignore-not-found -o name
+
   ```
+
 
   ### Brak wycofanej konfiguracji {#q129-retired-config-absence}
 
+
   ConfigMap station może nadal istnieć, także podczas trwającego usuwania. Sprawdź jego stan w przestrzeni nazw ćwiczenia.
 
+
   ```bash
+
   kubectl get configmap station --ignore-not-found -o name
+
   ```
+
 
   ### Odczyt wycofywanego Secret przez API {#q129-retired-record-query}
 
+
   Zapytanie API o Secret station-record mogło się nie powieść. Ponów odczyt samej nazwy i sprawdź błąd kubectl.
 
+
   ```bash
+
   kubectl get secret station-record --ignore-not-found -o name
+
   ```
+
 
   ### Brak wycofanego Secret {#q129-retired-record-absence}
 
+
   Secret station-record może nadal istnieć. Po przełączeniu konsumentów na następcę sprawdź, czy wycofanie się zakończyło.
 
+
   ```bash
+
   kubectl get secret station-record --ignore-not-found -o name
+
   ```
+
 
   ### Zachowane obciążenia konsumentów {#q129-retirement-retained-workloads}
 
+
   Deployment konsumenta mógł zostać zastąpiony, mieć liczbę replik inną niż jeden lub używać innego obrazu worker. Porównaj dispatch i reporter z zapisanymi tożsamościami.
 
+
   ```bash
-  jq '.consumers' /run/dq/facts/0/retirement-identities.json; kubectl get deployments dispatch reporter -o custom-columns=NAME:.metadata.name,UID:.metadata.uid,REPLICAS:.spec.replicas,IMAGE:.spec.template.spec.containers[0].image
+
+  jq ''.consumers'' /run/dq/facts/0/retirement-identities.json; kubectl get deployments dispatch reporter -o custom-columns=NAME:.metadata.name,UID:.metadata.uid,REPLICAS:.spec.replicas,IMAGE:.spec.template.spec.containers[0].image
+
   ```
+
 
   ### Bieżący Pod konsumenta {#q129-retirement-current-consumer-pod}
 
+
   Kontrola może nie znaleźć dokładnie jednego bieżącego, gotowego Poda z oczekiwanym obrazem dla każdego konsumenta. Sprawdź Deployment, aktywny ReplicaSet i należący do niego Pod.
 
+
   ```bash
-  jq '.consumers' /run/dq/facts/0/retirement-identities.json; kubectl get deployment dispatch reporter -o custom-columns=NAME:.metadata.name,UID:.metadata.uid; kubectl get replicaset,pod -o json | jq '.items[] | {kind, name: .metadata.name, uid: .metadata.uid, owners: .metadata.ownerReferences, deleting: .metadata.deletionTimestamp, ready: [.status.conditions[]? | select(.type=="Ready")], images: [.spec.containers[]? | {name,image}]}'
+
+  jq ''.consumers'' /run/dq/facts/0/retirement-identities.json; kubectl get deployment dispatch reporter -o custom-columns=NAME:.metadata.name,UID:.metadata.uid; kubectl get replicaset,pod -o json | jq ''.items[] | {kind, name: .metadata.name, uid: .metadata.uid, owners: .metadata.ownerReferences, deleting: .metadata.deletionTimestamp, ready: [.status.conditions[]? | select(.type=="Ready")], images: [.spec.containers[]? | {name,image}]}''
+
   ```
+
 
   ### Niezależny Secret zastępczy {#q129-retirement-independent-successor}
 
+
   Montowanie następcy tylko do odczytu może się różnić między szablonem i bieżącym Podem albo Secret może mieć niewłaściwe dane, UID lub powiązanie z wycofanym rodzicem. Porównaj /config/value, metadane następcy i zapisany skrót.
 
+
   ```bash
-  jq '{retiredRecordUID,retiredParentUID,dataHash,fingerprint}' /run/dq/facts/0/retirement-identities.json; kubectl get deployments dispatch reporter -o json | jq '.items[] | {name: .metadata.name, spec: .spec.template.spec | {volumes,mounts: [.containers[].volumeMounts]}}'; kubectl get pods -o json | jq '.items[] | {name: .metadata.name, owner: .metadata.ownerReferences, volumes: .spec.volumes, mounts: [.spec.containers[].volumeMounts]}' ; printf 'Successor Secret from the active mount: '; IFS= read -r successor; kubectl get "secret/$successor" -o json | python3 -I -c 'import hashlib,json,sys; value=json.load(sys.stdin); meta=value["metadata"]; print(json.dumps({"uid":meta["uid"],"labels":meta.get("labels",{}),"owners":meta.get("ownerReferences",[]),"dataHash":hashlib.sha256(json.dumps(value["data"],sort_keys=True).encode()).hexdigest()}))'
+
+  jq ''{retiredRecordUID,retiredParentUID,dataHash,fingerprint}'' /run/dq/facts/0/retirement-identities.json; kubectl get deployments dispatch reporter -o json | jq ''.items[] | {name: .metadata.name, spec: .spec.template.spec | {volumes,mounts: [.containers[].volumeMounts]}}''; kubectl get pods -o json | jq ''.items[] | {name: .metadata.name, owner: .metadata.ownerReferences, volumes: .spec.volumes, mounts: [.spec.containers[].volumeMounts]}'' ; printf ''Successor Secret from the active mount: ''; IFS= read -r successor; kubectl get "secret/$successor" -o json | python3 -I -c ''import hashlib,json,sys; value=json.load(sys.stdin); meta=value["metadata"]; print(json.dumps({"uid":meta["uid"],"labels":meta.get("labels",{}),"owners":meta.get("ownerReferences",[]),"dataHash":hashlib.sha256(json.dumps(value["data"],sort_keys=True).encode()).hexdigest()}))''
+
   ```
+
 
   ### Bajty zamontowane z następcy {#q129-retirement-mounted-record-bytes}
 
+
   Bajty zamontowane pod /config/value mogą się różnić od pierwotnego rekordu. Porównaj skrót w każdym bieżącym worker z pierwotnym odciskiem.
 
+
   ```bash
+
   jq -er .fingerprint /run/dq/facts/0/retirement-identities.json; for name in dispatch reporter; do kubectl exec "deployment/$name" -c worker -- sha256sum /config/value; done
+
   ```
+
 
   ### Odcisk zwracany przez konsumenta {#q129-retirement-served-record-fingerprint}
 
+
   Aplikacja może nadal zwracać wcześniejszy lub błędny odcisk. Wyślij żądanie przez loopback do każdego bieżącego worker i porównaj odpowiedź z zapisanym odciskiem.
 
+
   ```bash
+
   jq -er .fingerprint /run/dq/facts/0/retirement-identities.json; for name in dispatch reporter; do kubectl exec "deployment/$name" -c worker -- wget -qO- -T 2 http://127.0.0.1:8080; done
+
   ```
+
 
   ### Dane kontroli przełączenia konsumentów {#q129-retirement-consumer-observer}
 
+
   Kontrola wycofania mogła się zatrzymać przed zgłoszeniem warunku. Sprawdź dostarczone dane i możliwość odczytu bieżących zasobów konsumentów.
 
+
   ```bash
+
   test -s /run/dq/facts/0/retirement-identities.json; kubectl get deployments,replicasets,pods
+
   ```
+
 
   ### Tożsamość zachowanego Secret control {#q129-retirement-control-secret-identity}
 
+
   Secret control może nie istnieć lub mieć inny UID. Porównaj bieżący UID z control_uid z kontraktu czyszczenia.
 
+
   ```bash
-  kubectl get secret control -o jsonpath='{.metadata.uid}'; jq -er .control_uid /run/dq/facts/0/cleanup-contract.json
+
+  kubectl get secret control -o jsonpath=''{.metadata.uid}''; jq -er .control_uid /run/dq/facts/0/cleanup-contract.json
+
   ```
+
 
   ### Skrót zachowanych danych control {#q129-retirement-control-secret-data-hash}
 
+
   Dane Secret control mogły się zmienić. Porównaj skrót mapy data w JSON z posortowanymi kluczami z control_hash, zachowując poufność wartości.
 
+
   ```bash
-  kubectl get secret control -o json | python3 -c 'import hashlib,json,sys; print(hashlib.sha256(json.dumps(json.load(sys.stdin)["data"],sort_keys=True).encode()).hexdigest())'; jq -er .control_hash /run/dq/facts/0/cleanup-contract.json
+
+  kubectl get secret control -o json | python3 -c ''import hashlib,json,sys; print(hashlib.sha256(json.dumps(json.load(sys.stdin)["data"],sort_keys=True).encode()).hexdigest())''; jq -er .control_hash /run/dq/facts/0/cleanup-contract.json
+
   ```
+
 
   ### Dane kontroli Secret control {#q129-retirement-control-secret-observer}
 
+
   Kontrola Secret mogła się zatrzymać przed zgłoszeniem warunku. Sprawdź dostarczony kontrakt czyszczenia i dostęp do Secret control.
 
+
   ```bash
+
   kubectl get secret control -o name; test -s /run/dq/facts/0/cleanup-contract.json
+
   ```
-source_hash: 222fada1e4a2bce4d7bb650a6ba99e1b32d799136dcb294f5026e9314d845237
+
+
+  ## W zadaniach
+
+
+  W zadaniu 111 zachowaj ścieżkę wykrywania headless i pierwotny claim Poda o określonym numerze porządkowym. W zadaniu 124 przed zmianą starego powiązania sprawdź dostarczone UID PV i claimu. W zadaniu 128 porównaj generacje punktów kontrolnych, zachowaj oryginalne archiwum i sprawdź oba odtworzone interfejsy aplikacji. W zadaniu 129 sprawdź bieżący fingerprint, który niezależny następca udostępnia po zamontowaniu, i potwierdź, że podczas wycofywania zachowano wymagane workloady i dane sterujące.'
+source_hash: e537ee03abc6bd9c90da03850f107969d8357a36e288d878d122d03054a9808c

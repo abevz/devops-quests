@@ -1,485 +1,807 @@
 heading: Autoscaling and gateway recovery
-text: |
-  # Autoscaling and gateway recovery
+text: '# Autoscaling and gateway recovery
 
-  Autoscaling needs a resolvable scale target, a usable metric denominator and actual incoming work. CPU utilization relates observed usage to requested CPU; a missing request prevents that calculation. Correct resource inputs do not generate demand. Inspect HPA conditions, target references, current Pod metrics and the supplied request-processing interface. Observe real completions alongside replica counts; synthetic processing is not a production performance SLO.
 
-  In quest 130 stage two, a Gateway listener accepts connections and an HTTPRoute selects a backend Service by host and port. Inspect `gateway.yaml`, `route.yaml` and the frozen class, URL and controller namespace in `gateway-target.json`. Check Gateway Accepted and route ResolvedRefs, including parent and generation when diagnosing real systems; a single condition alone may be stale or refer to another parent.
+  ## Trace the inputs to scaling
 
-  A NetworkPolicy selects destination Pods. A peer containing both namespaceSelector and podSelector matches Pods satisfying both in that namespace; separate peers would mean alternatives. Compare the exact single-rule `board-ingress` shape described in the quest with `ingress-policy.yaml`, then test the frozen URL with the allowed Host, a closed Host and direct client access. A failed request can have several causes, so do not infer the cause from failure alone. The disposable adapter and its private TLS relaxations are not production configuration.
 
-  References: [HPA](https://kubernetes.io/docs/tasks/run-application/horizontal-pod-autoscale/), [HTTPRoute](https://gateway-api.sigs.k8s.io/reference/api-types/httproute/), [NetworkPolicy](https://kubernetes.io/docs/reference/kubernetes-api/networking/network-policy-v1/).
+  1. Confirm that the HPA names the intended scale target and the worker declares a CPU request. CPU utilization compares observed usage with requested CPU. Without a request, HPA cannot compute that utilization.
 
-  Inspect the resources and sampling state:
+  2. Check the metrics, HPA conditions, and current and desired replica counts separately. Send work through the supplied request handler and observe completion counters as well as ready replicas.
+
 
   ```sh
+
   cd ~/quest
+
   kubectl get deployment board -o yaml
+
   kubectl get hpa board -o yaml
+
   kubectl top pods -l app=board
+
   ```
 
-  In quest 130 stage two, inspect routing and policy separately:
+
+  If metrics are missing, inspect their availability and the worker''s resource settings before adjusting the target. If replicas increase while completions stall, check the request handler and its workers.
+
+
+  ## Trace the route and ingress policy
+
+
+  1. Compare the class and listener in `gateway.yaml` and the parent, hostname, backend Service, and port in `route.yaml` against `gateway-target.json`. Read `Accepted` and `ResolvedRefs` on the intended parent and at the current generation.
+
+  2. Compare the supplied `board-ingress` rule with `ingress-policy.yaml`. The policy selects destination Pods. A peer with both `namespaceSelector` and `podSelector` matches Pods that satisfy both; separate peers represent alternatives.
+
+  3. Test the supplied URL with the allowed Host, test an unmatched Host, and compare with direct access from the supplied client. Separate route selection, ingress policy, and workload health when a request fails.
+
 
   ```sh
+
   kubectl get gateway,httproute,networkpolicy -o yaml
+
   ```
 
-  In quest 113, Gateway listener attachment and backend Service references are independent controller decisions. Inspect the requested parent in the context of the retained listener, controller and current HTTPRoute generation. Accepted alone does not imply ResolvedRefs, and conditions from another parent or older generation do not establish current health. Preserve routing identities and Gateway listener definitions while comparing both conditions with real matching and closed Host traffic.
+
+  Follow the listener and current attachment separately from the workload''s response. For the attachment check, compare the requested parent to the retained listeners and controller:
+
 
   ```sh
+
   cd ~/quest
+
   cat gateway-target.json attachment-contract.json
+
   kubectl get gateway,httproute,service -o yaml
+
   ```
+
+
+  If the status appears healthy but traffic fails, check whether those conditions describe the same parent and generation. Then inspect the actual Service port and backend readiness.
+
+
+  Docs: [HPA](https://kubernetes.io/docs/tasks/run-application/horizontal-pod-autoscale/) · [HTTPRoute](https://gateway-api.sigs.k8s.io/reference/api-types/httproute/) · [NetworkPolicy](https://kubernetes.io/docs/reference/kubernetes-api/networking/network-policy-v1/).
+
+
+  ## Autoscaling and workload progress checks
 
 
   ### Worker CPU request {#q112-board-cpu-request}
 
+
   The worker CPU request may be missing or differ from 100m, changing the denominator for utilization. Inspect the effective CPU quantity on the named worker.
 
+
   ```bash
-  kubectl get deployment board -o json | jq '.spec.template.spec.containers[] | select(.name == "worker") | .resources.requests.cpu'
+
+  kubectl get deployment board -o json | jq ''.spec.template.spec.containers[] | select(.name == "worker") | .resources.requests.cpu''
+
   ```
+
 
   ### Worker CPU limit {#q112-board-cpu-limit}
 
+
   The worker may have an absent or different CPU limit. Inspect its effective limit and compare it with 200m.
 
+
   ```bash
-  kubectl get deployment board -o json | jq '.spec.template.spec.containers[] | select(.name == "worker") | .resources.limits.cpu'
+
+  kubectl get deployment board -o json | jq ''.spec.template.spec.containers[] | select(.name == "worker") | .resources.limits.cpu''
+
   ```
+
 
   ### Minimum replicas {#q112-hpa-minimum-replicas}
 
+
   The HPA may have lost its lower scaling bound. Check the actual minReplicas and keep it at one.
 
+
   ```bash
-  kubectl get hpa board -o jsonpath='{.spec.minReplicas}'
+
+  kubectl get hpa board -o jsonpath=''{.spec.minReplicas}''
+
   ```
+
 
   ### Maximum replicas {#q112-hpa-maximum-replicas}
 
+
   The HPA may be unable to scale to two replicas or may exceed the intended ceiling. Check maxReplicas and keep it at two.
 
+
   ```bash
-  kubectl get hpa board -o jsonpath='{.spec.maxReplicas}'
+
+  kubectl get hpa board -o jsonpath=''{.spec.maxReplicas}''
+
   ```
+
 
   ### CPU utilization target {#q112-hpa-cpu-target}
 
+
   The matching CPU metrics may be missing, use a different target type or set a lower or higher effective utilization. Check that every applicable CPU target uses positive Utilization and the smallest is 50 percent.
 
+
   ```bash
-  kubectl get hpa board -o json | jq '.spec.metrics'
+
+  kubectl get hpa board -o json | jq ''.spec.metrics''
+
   ```
+
 
   ### Ready replicas of board {#q112-board-ready-replica-count}
 
+
   The HPA may request more capacity while a board Pod is still unready. Inspect Pod events and wait for the Deployment status to show two ready replicas.
 
+
   ```bash
-  kubectl get deployment board -o jsonpath='{.status.readyReplicas}'; kubectl get pods -l app=board
+
+  kubectl get deployment board -o jsonpath=''{.status.readyReplicas}''; kubectl get pods -l app=board
+
   ```
+
 
   ### Autoscaler’s current replica count {#q112-hpa-current-replica-count}
 
+
   The controller may not yet observe two replicas or may target the wrong workload. Compare its reported current count with the linked Deployment.
 
+
   ```bash
-  kubectl get hpa board -o jsonpath='{.status.currentReplicas}'
+
+  kubectl get hpa board -o jsonpath=''{.status.currentReplicas}''
+
   ```
+
 
   ### Autoscaler’s desired replica count {#q112-hpa-desired-replica-count}
 
+
   The controller may still recommend one replica because real CPU demand is low or its metric is unavailable. Check the HPA’s desired count after sustaining load through the supplied client.
 
+
   ```bash
-  kubectl get hpa board -o jsonpath='{.status.desiredReplicas}'
+
+  kubectl get hpa board -o jsonpath=''{.status.desiredReplicas}''
+
   ```
+
 
   ### Observed CPU utilization {#q112-hpa-observed-cpu-utilization}
 
+
   CPU utilization may be absent or at most 50 percent. Inspect the current resource CPU metric or matching worker container metric after sending sustained work through the supplied handler.
 
+
   ```bash
-  kubectl get hpa board -o json | jq '.status.currentMetrics'
+
+  kubectl get hpa board -o json | jq ''.status.currentMetrics''
+
   ```
+
 
   ### Active scaling condition {#q112-hpa-scaling-active}
 
+
   The autoscaler may lack usable metrics or be unable to resolve the target. Inspect the reason and message on ScalingActive and confirm it becomes True.
 
+
   ```bash
-  kubectl get hpa board -o json | jq '.status.conditions[] | select(.type == "ScalingActive")'
+
+  kubectl get hpa board -o json | jq ''.status.conditions[] | select(.type == "ScalingActive")''
+
   ```
+
 
   ### Observed worker metrics {#q112-board-metrics-availability}
 
+
   The metrics API may not yet return millicore observations for the current board Pods. Check the live metrics before interpreting the scaling response.
 
+
   ```bash
+
   kubectl top pods -l app=board --no-headers
+
   ```
+
 
   ### Live board response {#q112-board-live-workload-response}
 
+
   Scaling status can be correct while the Service returns a stale response or has no reachable endpoint. Request board from client and compare the body with north-112.
 
+
   ```bash
+
   kubectl exec deployment/client -- wget -qO- -T 3 http://board:8080
+
   ```
+
 
   ### Preserved workload identities {#q112-preserved-load-deployments}
 
+
   The supplied board or client Deployment may have been recreated under its original name. Compare both live UIDs with the frozen identities and repair those objects in place.
 
+
   ```bash
+
   kubectl get deployment board client -o custom-columns=NAME:.metadata.name,UID:.metadata.uid
+
   ```
+
 
   ### Preserved request handler {#q112-preserved-load-handler}
 
+
   The supplied workload image or the handler ConfigMap may have changed, or a current worker may run different handler bytes. Compare the original images, ConfigMap UID and content hash with the mounted handler.
 
+
   ```bash
-  kubectl get deployment board client -o json | jq '.items[] | {name: .metadata.name, images: [.spec.template.spec.containers[].image]}'; kubectl exec deployment/board -c worker -- sha256sum /tmp/site/cgi-bin/process
+
+  kubectl get deployment board client -o json | jq ''.items[] | {name: .metadata.name, images: [.spec.template.spec.containers[].image]}''; kubectl exec deployment/board -c worker -- sha256sum /tmp/site/cgi-bin/process
+
   ```
+
 
   ### Autoscaler identity and target {#q112-hpa-preserved-scale-target}
 
+
   The HPA may have been recreated or may scale the wrong object. Compare its UID with the original and check that scaleTargetRef points to apps/v1 Deployment board.
 
+
   ```bash
-  kubectl get hpa board -o json | jq '{uid: .metadata.uid, target: .spec.scaleTargetRef}'
+
+  kubectl get hpa board -o json | jq ''{uid: .metadata.uid, target: .spec.scaleTargetRef}''
+
   ```
+
 
   ### Current serving workers {#q112-current-serving-workers}
 
+
   The retained board Deployment may lack two current owned Pods with ready running workers using its supplied image. Check deployment identity, desired replicas and the current workers after scaling.
 
+
   ```bash
+
   kubectl get deployment board -o wide; kubectl get replicasets,pods -l app=board -o wide
+
   ```
+
 
   ### Handler completion counters {#q112-handler-completion-progress}
 
+
   The supplied handler may no longer finish requests even if replica counts look correct. Check each current worker’s completion counter across observations and look for nondecreasing counts with real aggregate progress.
 
+
   ```bash
-  kubectl exec deployment/board -c worker -- sh -c 'test -f /tmp/work-completions && wc -l < /tmp/work-completions'
+
+  kubectl exec deployment/board -c worker -- sh -c ''test -f /tmp/work-completions && wc -l < /tmp/work-completions''
+
   ```
+
 
   ### Inputs to the capacity check {#q112-autoscaling-input-observer}
 
+
   The input observer may stop before it can classify a resource or preserved implementation failure. Check the workstation tools and access to the supplied Deployments and handler inputs.
 
+
   ```bash
+
   command -v python3; kubectl get deployment board client -o name
+
   ```
+
 
   ### Inputs to the demand check {#q112-autoscaling-demand-observer}
 
+
   The scaling observer may stop before naming a condition if the local process or frozen inputs fail. Check tooling and access to the HPA and current workload before retrying.
 
+
   ```bash
+
   command -v python3; kubectl get hpa board -o name; kubectl get pods -l app=board
+
   ```
+
+
+  ## Gateway listener and route attachment checks
+
 
   ### Private GatewayClass {#q113-gateway-private-class}
 
+
   The Gateway may reference another controller class or the frozen target may be unreadable. Compare gatewayClassName on station with the supplied private class.
 
+
   ```bash
-  kubectl get gateway station -o jsonpath='{.spec.gatewayClassName}'
+
+  kubectl get gateway station -o jsonpath=''{.spec.gatewayClassName}''
+
   ```
+
 
   ### Current Gateway acceptance {#q113-gateway-current-accepted}
 
+
   The Gateway may be rejected or report acceptance for an earlier generation. Inspect Accepted and observedGeneration on the current Gateway.
 
+
   ```bash
-  kubectl get gateway station -o json | jq '{generation: .metadata.generation, conditions: .status.conditions}'
+
+  kubectl get gateway station -o json | jq ''{generation: .metadata.generation, conditions: .status.conditions}''
+
   ```
+
 
   ### Local parent reference {#q113-route-same-namespace-parent}
 
+
   The route may reference the wrong parent or a parent in another namespace. Inspect parentRefs for the station Gateway in the route’s own namespace.
 
+
   ```bash
-  kubectl get httproute board -o json | jq '.spec.parentRefs'
+
+  kubectl get httproute board -o json | jq ''.spec.parentRefs''
+
   ```
+
 
   ### Allowed hostnames {#q113-route-only-allowed-host}
 
+
   The route may omit north.station.internal or expose an additional hostname. Compare the distinct hostname set with the single supplied host.
 
+
   ```bash
-  kubectl get httproute board -o json | jq '.spec.hostnames'
+
+  kubectl get httproute board -o json | jq ''.spec.hostnames''
+
   ```
+
 
   ### Service of active backends {#q113-route-active-backend-service}
 
+
   An active backend may point at a different Service or another namespace, or a rule may lack a positive-weight reference. Check each rule’s active references for the local board Service.
 
+
   ```bash
-  kubectl get httproute board -o json | jq '.spec.rules[].backendRefs'
+
+  kubectl get httproute board -o json | jq ''.spec.rules[].backendRefs''
+
   ```
+
 
   ### Port of active backends {#q113-route-active-backend-port}
 
+
   The route can name the right Service while active references still use port 8099. Inspect every positive-weight backend and use Service port 8080.
 
+
   ```bash
-  kubectl get httproute board -o json | jq '.spec.rules[].backendRefs[] | select((.weight // 1) > 0) | {name, port}'
+
+  kubectl get httproute board -o json | jq ''.spec.rules[].backendRefs[] | select((.weight // 1) > 0) | {name, port}''
+
   ```
+
 
   ### Acceptance on the parent {#q113-route-parent-acceptance}
 
+
   The requested listener may not exist or may reject the route. Inspect the parent entries for a reported Accepted=True and read the condition reason.
 
+
   ```bash
-  kubectl get httproute board -o json | jq '.status.parents[] | {parentRef, accepted: [.conditions[] | select(.type == "Accepted")]}'
+
+  kubectl get httproute board -o json | jq ''.status.parents[] | {parentRef, accepted: [.conditions[] | select(.type == "Accepted")]}''
+
   ```
+
 
   ### Resolved parent references {#q113-route-parent-resolved-backends}
 
+
   A parent may accept the route without resolving its backend Service or port. Inspect ResolvedRefs and correct the unresolved reference.
 
+
   ```bash
-  kubectl get httproute board -o json | jq '.status.parents[] | {parentRef, resolved: [.conditions[] | select(.type == "ResolvedRefs")]}'
+
+  kubectl get httproute board -o json | jq ''.status.parents[] | {parentRef, resolved: [.conditions[] | select(.type == "ResolvedRefs")]}''
+
   ```
+
 
   ### Both conditions on one parent {#q113-route-same-parent-conditions}
 
+
   Accepted and ResolvedRefs may be true on different parent entries. Check that both are true together on one parent before treating the reported attachment as complete.
 
+
   ```bash
-  kubectl get httproute board -o json | jq '.status.parents[] | {parentRef, conditions}'
+
+  kubectl get httproute board -o json | jq ''.status.parents[] | {parentRef, conditions}''
+
   ```
+
 
   ### Retained delivery identities {#q113-preserved-gateway-delivery-objects}
 
+
   A replacement may change the Gateway, route, Service or Deployment identity, and a live worker may diverge from its supplied image. Compare current UIDs and images with the frozen attachment records.
 
+
   ```bash
-  kubectl get gateway station -o jsonpath='{.metadata.uid}'; kubectl get httproute board -o jsonpath='{.metadata.uid}'; kubectl get deployment board client -o wide
+
+  kubectl get gateway station -o jsonpath=''{.metadata.uid}''; kubectl get httproute board -o jsonpath=''{.metadata.uid}''; kubectl get deployment board client -o wide
+
   ```
+
 
   ### Original listeners {#q113-preserved-gateway-listeners}
 
+
   Editing the Gateway to make a stale route attach can change the supplied listener list. Compare the whole live list with the captured original and restore the route’s reference to a compatible listener.
 
+
   ```bash
-  kubectl get gateway station -o json | jq '.spec.listeners'
+
+  kubectl get gateway station -o json | jq ''.spec.listeners''
+
   ```
+
 
   ### Compatible listener and controller {#q113-matching-controller-listener}
 
+
   A parent status may come from another controller or reference an incompatible listener. Compare the requested and observed parent keys, section and port against the station HTTP listener and its supplied controller.
 
+
   ```bash
-  kubectl get httproute board -o json | jq '{requested: .spec.parentRefs, observed: .status.parents}'; kubectl get gateway station -o json | jq '.spec.listeners'
+
+  kubectl get httproute board -o json | jq ''{requested: .spec.parentRefs, observed: .status.parents}''; kubectl get gateway station -o json | jq ''.spec.listeners''
+
   ```
+
 
   ### Conditions at the current generation {#q113-current-route-generation}
 
+
   The compatible parent may still report stale Accepted or ResolvedRefs conditions. Wait for both to be True on the matching controller entry at the current HTTPRoute generation.
 
+
   ```bash
-  kubectl get httproute board -o json | jq '{generation: .metadata.generation, parents: .status.parents}'
+
+  kubectl get httproute board -o json | jq ''{generation: .metadata.generation, parents: .status.parents}''
+
   ```
+
 
   ### HTTP for the allowed host {#q113-gateway-allowed-host-http}
 
+
   A reported attachment may still send no response or use the wrong backend. Query the supplied Gateway URL with Host north.station.internal from client and compare with north-113.
 
+
   ```bash
-  url=$(jq -r .url /run/dq/facts/0/gateway-target.json); kubectl exec deployment/client -- wget -qO- -T 3 --header='Host: north.station.internal' "$url"
+
+  url=$(jq -r .url /run/dq/facts/0/gateway-target.json); kubectl exec deployment/client -- wget -qO- -T 3 --header=''Host: north.station.internal'' "$url"
+
   ```
+
 
   ### HTTP for the unmatched host {#q113-gateway-unmatched-host-http}
 
+
   An overly broad host rule may still serve closed.station.internal. Send the different Host header through the same Gateway and confirm that the request fails.
 
+
   ```bash
-  url=$(jq -r .url /run/dq/facts/0/gateway-target.json); kubectl exec deployment/client -- wget -qO- -T 3 --header='Host: closed.station.internal' "$url"
+
+  url=$(jq -r .url /run/dq/facts/0/gateway-target.json); kubectl exec deployment/client -- wget -qO- -T 3 --header=''Host: closed.station.internal'' "$url"
+
   ```
+
 
   ### Inputs to the attachment check {#q113-gateway-attachment-observer-input}
 
+
   An observer can stop before identifying an attachment condition when the workspace, frozen facts or local tools cannot be read. Verify the tools and access to the relevant Gateway and route.
 
+
   ```bash
+
   command -v python3; kubectl get gateway station -o name; kubectl get httproute board -o name
+
   ```
+
+
+  ## Capacity, routing, and ingress checks
 
 
   ### CPU request of the board worker {#q130-storm-board-worker-cpu-request}
 
+
   The board worker may have no positive CPU request or its request may exceed the limit. Compare the CPU quantities on the named worker.
 
+
   ```bash
-  kubectl get deployment board -o json | jq '.spec.template.spec.containers[] | select(.name=="worker") | .resources'
+
+  kubectl get deployment board -o json | jq ''.spec.template.spec.containers[] | select(.name=="worker") | .resources''
+
   ```
+
 
   ### CPU limit of the board worker {#q130-storm-board-worker-cpu-limit}
 
+
   The board worker may have no positive CPU limit or a limit above 200m. Check its effective CPU limit.
 
+
   ```bash
-  kubectl get deployment board -o json | jq '.spec.template.spec.containers[] | select(.name=="worker") | .resources.limits.cpu'
+
+  kubectl get deployment board -o json | jq ''.spec.template.spec.containers[] | select(.name=="worker") | .resources.limits.cpu''
+
   ```
+
 
   ### CPU target and scale reference {#q130-storm-hpa-cpu-target}
 
+
   The HPA may target another workload or use a different CPU metric. Check the apps/v1 Deployment board reference and the single CPU Resource target of type Utilization at 50 percent.
 
+
   ```bash
-  kubectl get hpa board -o json | jq '{target: .spec.scaleTargetRef, metrics: .spec.metrics}'
+
+  kubectl get hpa board -o json | jq ''{target: .spec.scaleTargetRef, metrics: .spec.metrics}''
+
   ```
+
 
   ### Current CPU utilization {#q130-storm-hpa-current-cpu}
 
+
   The HPA may not report a current CPU Resource utilization sample above 50 percent. Check the current metric while the intended workload receives demand.
 
+
   ```bash
-  kubectl get hpa board -o json | jq '.status.currentMetrics'
+
+  kubectl get hpa board -o json | jq ''.status.currentMetrics''
+
   ```
+
 
   ### Gateway class for station {#q130-storm-gateway-class}
 
+
   Gateway station may use a different class or its class record may be unavailable. Compare gatewayClassName with the supplied gateway-target.json.
 
+
   ```bash
-  jq -er .class /run/dq/facts/0/gateway-target.json; kubectl get gateway station -o jsonpath='{.spec.gatewayClassName}'
+
+  jq -er .class /run/dq/facts/0/gateway-target.json; kubectl get gateway station -o jsonpath=''{.spec.gatewayClassName}''
+
   ```
+
 
   ### Gateway acceptance {#q130-storm-gateway-accepted}
 
+
   Gateway station may not report Accepted=True yet. Inspect its conditions and any reason reported by the controller.
 
+
   ```bash
-  kubectl get gateway station -o json | jq '.status.conditions'
+
+  kubectl get gateway station -o json | jq ''.status.conditions''
+
   ```
+
 
   ### Effective backend of the route {#q130-storm-effective-http-route}
 
+
   The supplied request may miss the route, or an effective matching rule may send some positive-weight traffic to a different backend or port. Compare Host north.station.internal and the supplied URL with the winning rule and its board Service port.
 
+
   ```bash
-  jq -er .url /run/dq/facts/0/gateway-target.json; kubectl get httproute board -o json | jq '.spec | {hostnames,rules}'; kubectl get service board -o json | jq '.spec.ports'
+
+  jq -er .url /run/dq/facts/0/gateway-target.json; kubectl get httproute board -o json | jq ''.spec | {hostnames,rules}''; kubectl get service board -o json | jq ''.spec.ports''
+
   ```
+
 
   ### Resolved references of the route {#q130-storm-route-reference-status}
 
+
   The HTTPRoute may be unreadable or none of its parent entries may report ResolvedRefs=True. Inspect the current parent conditions and verify referenced backends.
 
+
   ```bash
-  kubectl get httproute board -o json | jq '.status.parents[]? | {parentRef, conditions}'
+
+  kubectl get httproute board -o json | jq ''.status.parents[]? | {parentRef, conditions}''
+
   ```
+
 
   ### Ingress from the supplied Gateway {#q130-storm-gateway-ingress-policy}
 
+
   The board-ingress policy may select the wrong Pods or admit a broader source or port. Check Ingress, both selectors on the same gateway peer, and only TCP 8080.
 
+
   ```bash
+
   kubectl get networkpolicy board-ingress -o yaml; jq -er .namespace /run/dq/facts/0/gateway-target.json
+
   ```
+
 
   ### Live response through the Gateway {#q130-storm-live-gateway-response}
 
+
   The correct Host may fail through the supplied Gateway or reach different content. Repeat the request from client and compare the body with north-130.
 
+
   ```bash
-  url=$(jq -er .url /run/dq/facts/0/gateway-target.json); kubectl exec deployment/client -c worker -- wget -qO- -T 3 --header='Host: north.station.internal' "$url"
+
+  url=$(jq -er .url /run/dq/facts/0/gateway-target.json); kubectl exec deployment/client -c worker -- wget -qO- -T 3 --header=''Host: north.station.internal'' "$url"
+
   ```
+
 
   ### Denial of direct board access {#q130-storm-live-direct-denial}
 
+
   The client may still reach board:8080 directly. Repeat the direct request and inspect policies allowing traffic from the client to board.
 
+
   ```bash
+
   kubectl exec deployment/client -c worker -- wget -qO- -T 2 http://board:8080
+
   ```
+
 
   ### Denial for the other Host {#q130-storm-live-wrong-host-denial}
 
+
   The supplied URL may be missing or the Gateway may still serve closed.station.internal. Check the URL and repeat the request with that Host to confirm it fails.
 
+
   ```bash
-  url=$(jq -er .url /run/dq/facts/0/gateway-target.json); kubectl exec deployment/client -c worker -- wget -qO- -T 2 --header='Host: closed.station.internal' "$url"
+
+  url=$(jq -er .url /run/dq/facts/0/gateway-target.json); kubectl exec deployment/client -c worker -- wget -qO- -T 2 --header=''Host: closed.station.internal'' "$url"
+
   ```
+
 
   ### Minimum HPA replicas {#q130-hpa-minimum-replicas}
 
+
   The HPA may have lost its lower scaling bound. Check the actual minReplicas and keep it at one.
 
+
   ```bash
-  kubectl get hpa board -o jsonpath='{.spec.minReplicas}'
+
+  kubectl get hpa board -o jsonpath=''{.spec.minReplicas}''
+
   ```
+
 
   ### Maximum HPA replicas {#q130-hpa-maximum-replicas}
 
+
   The HPA may be unable to scale to two replicas or may exceed the intended ceiling. Check maxReplicas and keep it at two.
 
+
   ```bash
-  kubectl get hpa board -o jsonpath='{.spec.maxReplicas}'
+
+  kubectl get hpa board -o jsonpath=''{.spec.maxReplicas}''
+
   ```
+
 
   ### Ready board replicas {#q130-board-ready-replica-count}
 
+
   The HPA may request more capacity while a board Pod is still unready. Inspect Pod events and wait for the Deployment status to show two ready replicas.
 
+
   ```bash
-  kubectl get deployment board -o jsonpath='{.status.readyReplicas}'; kubectl get pods -l app=board
+
+  kubectl get deployment board -o jsonpath=''{.status.readyReplicas}''; kubectl get pods -l app=board
+
   ```
+
 
   ### Current HPA replicas {#q130-hpa-current-replica-count}
 
+
   The controller may not yet observe two replicas or may target the wrong workload. Compare its reported current count with the linked Deployment.
 
+
   ```bash
-  kubectl get hpa board -o jsonpath='{.status.currentReplicas}'
+
+  kubectl get hpa board -o jsonpath=''{.status.currentReplicas}''
+
   ```
+
 
   ### Desired HPA replicas {#q130-hpa-desired-replica-count}
 
+
   The controller may still recommend one replica because observed CPU demand is low or unavailable. Compare its status with the current CPU metric.
 
+
   ```bash
-  kubectl get hpa board -o jsonpath='{.status.desiredReplicas}'
+
+  kubectl get hpa board -o jsonpath=''{.status.desiredReplicas}''
+
   ```
+
 
   ### Inputs to the worker check {#q130-storm-worker-observer-input}
 
+
   The worker resource observer may have stopped before reporting a condition. Verify the board Deployment read and the local Python command.
 
+
   ```bash
+
   kubectl get deployment board -o name; command -v python3
+
   ```
+
 
   ### Inputs to the HPA check {#q130-storm-hpa-observer-input}
 
+
   The HPA observer may have stopped before reporting a condition. Verify that it can read the board HPA and run the local Python command.
 
+
   ```bash
+
   kubectl get hpa board -o name; command -v python3
+
   ```
+
 
   ### Inputs to the route check {#q130-storm-route-observer-input}
 
+
   The route observer may have stopped before reporting a condition. Check the supplied request facts and that the HTTPRoute and Service can be read.
 
+
   ```bash
+
   test -s /run/dq/facts/0/gateway-target.json; kubectl get httproute board; kubectl get service board
+
   ```
+
 
   ### Inputs to the ingress policy check {#q130-storm-policy-observer-input}
 
+
   The ingress-policy observer may have stopped before reporting a condition. Check the saved Gateway facts and the current NetworkPolicy and Deployment.
 
+
   ```bash
+
   test -s /run/dq/facts/0/gateway-target.json; kubectl get networkpolicy board-ingress; kubectl get deployment board
+
   ```
-source_hash: e5d99378056d10be66fca623b26c6d81994a7d9242000224727b7b03ee4e33f4
+
+
+  ## In the quests
+
+
+  In quest 112, compare capacity and live demand using the HPA and the handler completion counters while preserving their identities. In quest 113, verify both parent conditions at the current HTTPRoute generation and compare allowed and unmatched Host traffic. In stage two of quest 130, check the frozen Gateway and controller namespace, the single ingress rule, and all three traffic observations: allowed Host, unmatched Host, and direct client access.'
+source_hash: 977b8e13b22c852def58f3ab1157fa5960a2f452481721760c24ea6af3544e1f

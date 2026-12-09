@@ -1,18 +1,16 @@
-heading: Tożsamość i dostęp workloadu
-text: |
-  # Tożsamość i dostęp workloadu
+heading: Tożsamość i dostęp obciążenia
+text: |-
+  # Tożsamość i dostęp obciążenia
 
-  Uwierzytelnianie i autoryzacja zawodzą na różnych granicach. Nieakceptowany odbiorca tokena może dać HTTP 401; uwierzytelniona tożsamość bez prawa HTTP 403. Sprawdzaj działający ServiceAccount i rzeczywiste powiązania, nie tylko ograniczony Role. Porównuj jedynie audience z poświadczeniem akceptowanym przez to samo API; issuer nie zawsze jest akceptowanym audience. Dekodowanie payload nie weryfikuje podpisu. Nigdy nie wyświetlaj wartości bearer.
+  ## Oddziel admission od uprawnień w czasie działania
 
-  Używaj tylko jednorazowej zatoki offline. Security context Poda określa tożsamość i uprawnienia procesu; Pod Security admission sprawdza specyfikację przed uruchomieniem Poda. Przeczytaj zdarzenia ReplicaSetu, obejrzyj Deployment i napraw dostarczony `board.yaml`: UID 1000, seccomp RuntimeDefault, brak eskalacji, odebrane capabilities i system root tylko do odczytu to różne zabezpieczenia. Zapisywalny `emptyDir` w `/tmp` daje miejsce robocze; sprawdź `/proc/mounts` i zapis, zamiast wnioskować o montowaniu root z nieudanego polecenia.
+  Pod Security admission sprawdza żądany spec Poda przed uruchomieniem kontenera. Kontekst bezpieczeństwa określa tożsamość procesu i jego uprawnienia w przyjętym Podzie. Porównaj zdarzenia ReplicaSet z UID, ustawieniem seccomp RuntimeDefault, eskalacją uprawnień i capabilities w `board.yaml`. Przy głównym systemie plików tylko do odczytu i zapisywalnym `emptyDir` zamontowanym pod `/tmp` sprawdź `/proc/mounts` oraz przetestuj zapis w obu lokalizacjach.
 
-  ServiceAccount jest principal współdzielonym przez używające go obciążenia. Ograniczenie grantu dotyczy wszystkich odbiorców; etykiety nie rozdzielają uprawnień. RoleBinding wiąże prawa z principal, a bieżące poświadczenia Pod identyfikują wywołującego. Śledź granty namespace przez szablony i aktualne Pody, zachowaj dostęp sterujący i sprawdź odczyty oraz zakazy krzyżowe. Zmiana szablonu nie przepisuje istniejących poświadczeń.
+  Aby sprawdzić dostęp do API w czasie działania, ustal ServiceAccount zarówno w szablonie, jak i w bieżącym Podzie. Role określa uprawnienia, a RoleBinding przyznaje je podmiotowi. Każdy Pod używający tej tożsamości otrzymuje te same uprawnienia, niezależnie od etykiet. Zmiana szablonu nie zastępuje poświadczenia projektowanego do bieżącego Poda.
 
-  Dostarczone CA i endpoint API pozwalają sprawdzić rzeczywiste HTTPS. Nie umieszczaj danych dostępowych w wyjściu, argumentach poleceń ani plikach: wczytaj projektowany token do zmiennej powłoki, przekaż nagłówek Authorization do curl przez standardowe wejście i potem usuń zmienną. HTTP 200 dla route i 403 dla każdej wskazanej zabronionej operacji potwierdzają tylko te żądania, nie wszystkie efektywne uprawnienia. Nie wyłączaj weryfikacji TLS i nie wypisuj tokenu.
+  ## Obserwuj admission, tożsamość i dostęp do API
 
-  Źródła: [security context](https://kubernetes.io/docs/tasks/configure-pod-container/security-context/), [ServiceAccount](https://kubernetes.io/docs/concepts/security/service-accounts/), [RBAC](https://kubernetes.io/docs/reference/access-authn-authz/rbac/).
-
-  W zadaniu 109 sprawdź zdarzenia admission i tożsamość procesu:
+  W tymczasowym środowisku testowym porównaj spec i zdarzenia ReplicaSet z bieżącym UID:
 
   ```sh
   cd ~/quest
@@ -21,7 +19,7 @@ text: |
   kubectl exec deployment/board -- id -u
   ```
 
-  W zadaniu 114 ten przykład sprawdza route tokenem reader i prywatnym CA:
+  Aby przetestować odbiorcę przez HTTPS, użyj dostarczonego endpointu i CA, a nagłówek autoryzacji przekaż przez standardowe wejście:
 
   ```sh
   cd ~/quest
@@ -34,7 +32,7 @@ text: |
   unset token
   ```
 
-  W zadaniu 125 sprawdź osobną Role i RoleBinding, a następnie użyj tokenu controller:
+  W przypadku obciążeń o odrębnych zadaniach sprawdź każde powiązanie i wykonaj test z użyciem pasującej tożsamości obciążenia:
 
   ```sh
   cd ~/quest
@@ -48,7 +46,13 @@ text: |
   unset token
   ```
 
-  W zadaniu 037 powiąż ServiceAccount reader z Role w namespace, która zezwala tylko na `get` nazwanego ConfigMap `route` w głównej grupie API. Testuj z tożsamością workloadu: odczyt `route` ma być dozwolony, a odczyt `restricted` i listowanie Secretów zabronione. Dostęp administratora nie dowodzi uprawnień workloadu.
+  ## Interpretuj odmowy na właściwej granicy
+
+  Nieakceptowana wartość audience tokenu może skutkować odpowiedzią HTTP 401. Porównaj metadane audience z poświadczeniem akceptowanym przez to samo API. Odczytanie payloadu nie weryfikuje jego podpisu. Tożsamość, która została uwierzytelniona, ale nie ma odpowiedniego uprawnienia, może otrzymać odpowiedź 403. Sprawdź faktyczny RoleBinding, a następnie przetestuj dozwolony odczyt `route` i zamierzone odmowy. Nie umieszczaj tokenów w wyjściu, argumentach poleceń ani plikach.
+
+  Dokumentacja: [Kontekst bezpieczeństwa](https://kubernetes.io/docs/tasks/configure-pod-container/security-context/) · [ServiceAccounty](https://kubernetes.io/docs/concepts/security/service-accounts/) · [RBAC](https://kubernetes.io/docs/reference/access-authn-authz/rbac/).
+
+  ## Sprawdzenia ograniczonego odczytu route
 
   ### Dokładne reguły route-reader {#route-reader-rule}
 
@@ -62,6 +66,7 @@ text: |
 
   W zadaniu 037 odczyt restricted i listowanie Secrets mają pozostawać nieudane dla tej samej tożsamości workloadu, która czyta route. Granty RBAC sumują się: inny RoleBinding lub ClusterRoleBinding może rozszerzyć dostęp mimo wąskiego route-reader. Gdy zabronione żądanie się udaje, sprawdź wszystkie powiązania tej tożsamości. Każda bieżąca kontrola najpierw znajduje Poda i czyta poświadczenie; błąd tego etapu różni się od nieoczekiwanego dostępu. Użyj udanego odczytu route jako kontroli, bez wnioskowania o wszystkich uprawnieniach z dwóch negatywnych żądań.
 
+  ## Sprawdzenia admission Poda i kontekstu bezpieczeństwa
 
   ### Dane kontroli zabezpieczeń {#q109-security-observer-input}
 
@@ -263,6 +268,7 @@ text: |
   kubectl exec deployment/board -c worker -- wget -qO- -T 3 http://board:8080
   ```
 
+  ## Sprawdzenia projektowanego poświadczenia i audience
 
   ### Automatyczne montowanie danych dostępu {#q114-reader-disable-default-token}
 
@@ -336,6 +342,7 @@ text: |
   command -v python3; kubectl get deployment reader -o name; kubectl get serviceaccount reader -o name
   ```
 
+  ## Sprawdzenia niezależnej tożsamości obciążenia
 
   ### Uprawnienie do odczytu route {#q125-station-reader-role}
 
@@ -493,4 +500,8 @@ text: |
   ```bash
   test -s /run/dq/facts/0/api-ca.pem; test -s /run/dq/facts/0/api-endpoint; kubectl get deployments,pods
   ```
-source_hash: a371aef6dac29a2c44cde67a8febdf4643573ec8889e40bee31b5acca9fc5203
+
+  ## W zadaniach
+
+  Quest 037 przyznaje odbiorcy uprawnienie `get` do ConfigMap `route`. Sprawdź dozwolony dostęp i potwierdź odmowę odczytu `restricted` oraz wylistowania Secretów. Quest 109 sprawdza przyjęty kontekst bezpieczeństwa oraz faktyczne zachowanie procesu i montowań. Quest 114 testuje projektowane poświadczenie odbiorcy pod kątem oczekiwanego audience. Quest 125 weryfikuje osobne kontrolery i odbiorców z własnymi uprawnieniami oraz sprawdza żądania, które mają zostać odrzucone.
+source_hash: 524926ba5719ae24e7c8603cdfa454af50055ba2b1fcc1bb7ac02b58ef9fd489

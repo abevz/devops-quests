@@ -1,32 +1,31 @@
-heading: Naprawa obciążeń Kubernetes
-text: |
-  # Naprawa obciążeń Kubernetes
+heading: Odtwarzanie obciążeń Kubernetes
+text: |-
+  # Odtwarzanie obciążeń Kubernetes
 
-  Używaj jednorazowej zatoki zadania. Kontroler tworzy Pody z szablonu; zmiany i gotowość wymagają czasu. Przed zmianami sprawdź podane dane i bieżące definicje obciążeń, następnie poczekaj i zweryfikuj rzeczywiste Pody i odpowiedzi.
+  ## Prześledź kontroler do bieżącego Poda
 
-  ## Kontenery init i natywne sidecary
+  Kontroler tworzy Pody na podstawie szablonu. Zacznij od oczekiwanego szablonu, znajdź należące do niego Pody i sprawdź, co faktycznie robią ich bieżące kontenery. W tymczasowym środowisku testowym użyj `kubectl get pods` i `kubectl describe pod`, aby odczytać stany i zdarzenia.
 
-  Zwykłe kontenery init w `initContainers` działają kolejno i muszą zakończyć się przed uruchomieniem zwykłych kontenerów aplikacji. Natywny sidecar jest kontenerem init z `restartPolicy: Always`; może działać dalej obok aplikacji. Jego `startupProbe` może wstrzymać kolejny kontener. Kontenery mogą wymieniać pliki przez wspólny `emptyDir`, który istnieje przez czas życia Poda. Użyj `kubectl get pods` i `kubectl describe pod`, aby sprawdzić stany i zdarzenia; porównaj probe, polecenia i wolumeny z `board.yaml`. Sam działający proces nie dowodzi, że aplikacja może odczytać wejście.
+  | Obciążenie | Czego wymaga kontroler | Co sprawdzić w działającym obciążeniu |
+  |---|---|---|
+  | Inicjalizacja w kolejności | Zwykłe wpisy w `initContainers` muszą kolejno zakończyć się powodzeniem. Natywny sidecar używa `restartPolicy: Always`; jego `startupProbe` może wstrzymać uruchomienie następnego kontenera. | Porównaj polecenie kopiowania w `prepare`, sondę i montowania wspólnego `emptyDir` w `board.yaml`. Sprawdź dane wejściowe w bieżącym Podzie, a następnie odpowiedź Service. |
+  | Wdrożenie Deployment | `Recreate` usuwa stare Pody przed utworzeniem zastępczych. `RollingUpdate` ogranicza liczbę zastępowanych Podów za pomocą `maxUnavailable` i `maxSurge`. | Porównaj rewizje, gotowe repliki, wyniki sond i żądanie wysłane przez Service. |
+  | Rozmieszczenie DaemonSet | `nodeSelector` ogranicza wybór węzłów, na których uruchamiany jest Pod. | Porównaj etykiety węzłów z `relay.yaml`, a następnie potwierdź właściciela Poda, węzeł, gotowość i faktyczną odpowiedź. Zachowaj wymagania dotyczące tożsamości nieuprzywilejowanej, seccomp i capabilities. |
+  | Harmonogram CronJob | Wstrzymanie blokuje przyszłe uruchomienia. Polityka współbieżności określa, czy zadania mogą się nakładać. Istniejące Joby zachowują pierwotne specyfikacje po edycji szablonu. | Sprawdź Joby należące do CronJob oraz Pody należące do tych Jobów. Osobno sprawdź upływ limitu czasu, limity ponowień i zakończenie workera. |
 
-  ## Rollout i rollback Deployment
+  ## Sprawdź rewizje, wdrożenie i rozmieszczenie
 
-  Deployment zarządza replikami i rewizjami szablonu Poda. `Recreate` usuwa stare Pody przed zastąpieniem; `RollingUpdate` steruje wymianą przez `maxUnavailable` i `maxSurge`. Przed wycofaniem sprawdź `kubectl rollout history deployment/board` i dostarczony `healthy-revision`, a następnie użyj `kubectl rollout undo deployment/board --to-revision=N`, zastępując N zapisaną rewizją. Poczekaj przez `kubectl rollout status deployment/board --timeout=90s`, po czym sprawdź gotowość i odpowiedź usługi. Porównaj bieżący UID z `original-deployment-uid`, aby potwierdzić, że cofnięto zmianę w tym samym obiekcie Deployment. Sama liczba gotowych replik nie gwarantuje ciągłości usługi.
+  Odczytaj `kubectl rollout history deployment/board` i porównaj wynik z `healthy-revision`, zanim użyjesz `kubectl rollout undo deployment/board --to-revision=N` z zarejestrowaną rewizją. Poczekaj na wynik `kubectl rollout status deployment/board --timeout=90s`, sprawdź odpowiedź i porównaj UID Deployment z `original-deployment-uid`.
 
-  ## Umieszczanie DaemonSet
+  Aby sprawdzić rozmieszczenie, uruchom `kubectl get nodes --show-labels`, a po zmianie szablonu poczekaj na wynik `kubectl rollout status daemonset/relay --timeout=90s`. Jako dowód wykorzystaj istniejące etykiety węzłów. Porównaj oczekiwaną liczbę Podów z liczbą zaplanowaną, gotową i dostępną na danym węźle.
 
-  DaemonSet tworzy Pod na każdym kwalifikującym się węźle. `nodeSelector` zawęża wybór; sprawdź `kubectl get nodes --show-labels` i dostarczony `relay.yaml`. Nie zmieniaj etykiet węzłów, aby wymusić zgodność. Poczekaj przez `kubectl rollout status daemonset/relay --timeout=90s`, następnie porównaj liczby desired, ready i available oraz sprawdź właściciela i węzeł Poda. Sprawdź odpowiedzi Poda i Service. Ustawienia bezpieczeństwa Poda w manifeście, w tym non-root, seccomp i capabilities, nadal są ważne przy poprawnym umieszczeniu.
+  ## Ustal, na jakim etapie zatrzymało się odtwarzanie
 
-  Źródła: [init i natywne sidecary](https://kubernetes.io/docs/concepts/workloads/pods/sidecar-containers/), [Deploymenty](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/), [DaemonSety](https://kubernetes.io/docs/concepts/workloads/controllers/daemonset/).
+  Działający sidecar może nadal czekać na dane wejściowe. Zanim zmienisz Service, sprawdź jego sondę startową i oba montowania. Jeśli repliki są gotowe, ale żądania nadal zawodzą, porównaj ścieżkę HTTP i port sondy gotowości z faktycznym portem nasłuchiwania. Jeśli zakończył się jeden Job, sprawdź jego właściciela i następne zaplanowane uruchomienie, zanim uznasz, że cykliczne uruchamianie działa.
 
-  W zadaniu 101 zwykły kontener init musi zakończyć się przed dalszą inicjalizacją; native sidecar jest restartowalnym kontenerem init i może działać dalej. Popraw ścieżkę wejścia `prepare`, zachowaj watcher i kolejność wolumenów, a następnie sprawdź stan Poda, niepusty heartbeat i odpowiedź board. Ustaw `prepare`, aby kopiował `/input/route` do `/shared/route`, i zachowaj startup probe watchera `test -s /shared/heartbeat`. Probe używa `periodSeconds: 1` i `failureThreshold: 10`; jeden Pod bez znacznika usuwania musi mieć udany prepare, uruchomiony działający watcher i gotowy zwykły kontener. Sprawdź odpowiedź `north-101` z `board:8080/route`; kontrola heartbeat nie dowodzi użycia tego samego Poda.
+  Dokumentacja: [Natywne sidecary](https://kubernetes.io/docs/concepts/workloads/pods/sidecar-containers/) · [Deploymenty](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/) · [DaemonSety](https://kubernetes.io/docs/concepts/workloads/controllers/daemonset/).
 
-  W zadaniu 102 użyj zapisanej zdrowej revision, aby cofnąć uszkodzony szablon Poda. Strategia Deploymentu jest osobnym polem: ustaw podane limity RollingUpdate, zachowaj UID i dwie repliki, sprawdź gotowość oraz odpowiedź. W kolejnym etapie popraw readiness probe, zachowując nową treść. Zerowy budżet unavailable sam nie gwarantuje braku przestoju. Użyj liczbowych `maxUnavailable: 0` i `maxSurge: 1`; oczekiwane odpowiedzi to `north-102`, potem `north-102-v3`. Port HTTP readiness musi wynosić `8080`.
-
-  CronJob planuje szablon Job. Zawieszenie wpływa na przyszłe terminy, a polityka współbieżności na nakładające się Job tego kontrolera. Zmiana szablonu nie zmienia istniejących Job. Sprawdzaj rzeczywiste wykonania powiązane z kontrolerem; sam ręczny Job nie wykazuje regularnego harmonogramu. Harmonogram, strefa, terminy i historia to osobne ustawienia.
-
-  Strategia rolloutu kontroluje liczbę zastąpień. Sonda readiness określa, które Pody mogą obsługiwać ruch. Sprawdź jej ścieżkę HTTP osobno względem Service obsługującego ruch.
-
-  Bieżący Job i szablon kontrolera sterują różnymi wykonaniami. Liczba ponowień, termin i restarty kontenera ograniczają różne drogi awarii. Buduj przyszłe wykonania z obserwowanego obciążenia, następnie sprawdzaj politykę i łańcuch właścicieli Job/Pod. Warunek końcowy bez zamierzonego błędu worker jest niepełnym dowodem. To bieżące obserwacje, nie pełna historia.
+  ## Sprawdzenia inicjalizacji i natywnego sidecara
 
   ### Kopiowanie do wspólnego wolumenu {#q101-prepare-copy}
 
@@ -140,6 +139,8 @@ text: |
   command -v python3; kubectl get deployment board -o name
   ```
 
+  ## Sprawdzenia wdrożenia Deployment
+
   ### Strategia aktualizacji kroczącej {#q102-rolling-strategy}
 
   Deployment może nadal używać Recreate, które usuwa istniejące pody przed zastąpieniem. Sprawdź, czy aktywna strategia to RollingUpdate.
@@ -227,6 +228,8 @@ text: |
   ```bash
   command -v python3; kubectl get service board -o name
   ```
+
+  ## Sprawdzenia rozmieszczenia i gotowości DaemonSet
 
   ### Umieszczenie relay na węźle ćwiczenia {#q103-relay-bay-placement}
 
@@ -380,6 +383,8 @@ text: |
   kubectl exec daemonset/relay -- wget -qO- -T 3 http://relay:8080
   ```
 
+  ## Sprawdzenia harmonogramu CronJob i Jobów
+
   ### Wstrzymany CronJob {#q104-cronjob-suspension}
 
   CronJob może nadal być wstrzymany. Sprawdź route-audit i jawnie ustaw suspend: false, aby kontroler mógł planować następne uruchomienia.
@@ -483,4 +488,8 @@ text: |
   ```bash
   command -v python3; kubectl get cronjob route-audit -o name
   ```
-source_hash: 752dc6994863dc84e1562a0e3f1db595754e875c70de1b7a62182c5881e9d571
+
+  ## W zadaniach
+
+  Quest 101 sprawdza, czy `prepare` kopiuje `/input/route` do `/shared/route`, czy sonda startowa watchera blokuje dalsze uruchomienie przez `test -s /shared/heartbeat` z `periodSeconds: 1` i `failureThreshold: 10` oraz czy odpowiedź `north-101` jest dostępna pod `board:8080/route`. Quest 102 zachowuje UID Deployment i dwie repliki podczas przywracania usługi za pomocą liczbowych wartości `maxUnavailable: 0` i `maxSurge: 1`. Drugi etap zachowuje `north-102-v3` i naprawia port sondy gotowości na `8080`; pierwszy etap oczekuje `north-102`. Quest 103 sprawdza relay na wyznaczonym węźle. Quest 104 porównuje szablon zaplanowanego Job z Jobami i Podami faktycznie należącymi do kontrolera.
+source_hash: 21b52f545721effad2f343f131dd7be72b63732d101fb17cddbf954a31a5fffc

@@ -1,18 +1,16 @@
 heading: Workload-Identität und Zugriff
-text: |
+text: |-
   # Workload-Identität und Zugriff
 
-  Authentifizierung und Autorisierung scheitern an verschiedenen Grenzen. Ein nicht akzeptierter Token-Empfänger kann HTTP 401 ergeben; eine authentifizierte Identität ohne Erlaubnis HTTP 403. Prüfe handelnden ServiceAccount und tatsächliche Bindungen, nicht nur eine beschränkte Role. Vergleiche nur Audience-Metadaten mit einem von derselben API akzeptierten Credential; Issuer ist nicht immer akzeptierte Audience. Payload-Dekodierung prüft keine Signatur. Gib Bearer-Werte nie aus.
+  ## Admission von Laufzeitberechtigungen trennen
 
-  Nutze nur die vergängliche Offline-Umgebung. Der Security Context eines Pods steuert Prozessidentität und Privilegien; Pod Security Admission prüft die angeforderte Spezifikation vor dem Start. Lies ReplicaSet-Ereignisse, prüfe das Deployment und repariere das bereitgestellte `board.yaml`: UID 1000, RuntimeDefault-Seccomp, keine Privilegienausweitung, entfernte Capabilities und ein schreibgeschütztes Root-Dateisystem sind verschiedene Schutzmaßnahmen. Ein beschreibbares `emptyDir` unter `/tmp` bietet Arbeitsbereich; prüfe `/proc/mounts` und Schreibzugriffe, statt aus einem fehlgeschlagenen Befehl auf den Root-Mount zu schließen.
+  Pod-Security-Admission prüft die angeforderte Pod-Spezifikation, bevor ein Container startet. Ein Security Context steuert Prozessidentität und Berechtigungen in einem zugelassenen Pod. Vergleiche die ReplicaSet-Ereignisse mit UID, RuntimeDefault-seccomp, Privilegieneskalation und Capabilities in `board.yaml`. Bei einem schreibgeschützten Root-Dateisystem und einem beschreibbaren `emptyDir` unter `/tmp` prüfst du `/proc/mounts` und testest Schreibzugriffe an beiden Orten.
 
-  Ein ServiceAccount ist der Principal aller ihn nutzenden Workloads. Grant-Einschränkung betrifft alle Verbraucher; Labels trennen keine Autorität. Eine RoleBinding verbindet benannte Rechte mit einem Principal, aktuelle Pod-gebundene Credentials bestimmen den Aufrufer. Verfolge Namespace-Grants durch Vorlagen und aktuelle Pods, erhalte Kontrollzugriff und prüfe erlaubte Lesezugriffe sowie gegenseitige Verbote. Vorlagenänderungen schreiben kein bestehendes Credential um.
+  Für den API-Zugriff zur Laufzeit ermittelst du das ServiceAccount sowohl im Template als auch im aktuellen Pod. Eine Role definiert Berechtigungen; ein RoleBinding erteilt sie einem Principal. Jeder Pod, der diesen Principal verwendet, erhält dieselbe Berechtigung, unabhängig von Labels. Eine Template-Änderung ersetzt nicht das projizierte Credential eines laufenden Pods.
 
-  Mit bereitgestellter CA und API-Endpunkt kannst du echtes HTTPS testen. Gib Zugangsdaten nicht aus und übergib sie weder als Argument noch in Dateien: Lies das projizierte Token in eine Shell-Variable, übergib den Authorization-Header über Standardeingabe an curl und entferne danach die Variable. HTTP 200 für route und 403 für jede angegebene verbotene Aktion beobachten nur diese Anfragen, nicht alle effektiven Berechtigungen. TLS-Prüfung nicht abschalten und Token nicht ausgeben.
+  ## Admission, Identität und API-Zugriff beobachten
 
-  Quellen: [Security Context](https://kubernetes.io/docs/tasks/configure-pod-container/security-context/), [ServiceAccounts](https://kubernetes.io/docs/concepts/security/service-accounts/), [RBAC](https://kubernetes.io/docs/reference/access-authn-authz/rbac/).
-
-  Prüfe in Quest 109 Admission-Ereignisse und die laufende Identität:
+  Vergleiche in der temporären Lab-Umgebung die Spezifikation und ReplicaSet-Ereignisse mit der Live-UID:
 
   ```sh
   cd ~/quest
@@ -21,7 +19,7 @@ text: |
   kubectl exec deployment/board -- id -u
   ```
 
-  In Quest 114 prüft dieses Beispiel route mit dem Reader-Token und der privaten CA:
+  Um den Leser über HTTPS zu testen, verwende den bereitgestellten Endpunkt und die CA. Halte den Authorization-Header auf der Standardeingabe:
 
   ```sh
   cd ~/quest
@@ -34,7 +32,7 @@ text: |
   unset token
   ```
 
-  Prüfe in Quest 125 die separate Role und das RoleBinding und nutze das Controller-Token:
+  Prüfe bei Workloads mit unterschiedlichen Aufgabenstellungen jedes Binding und teste es mit der passenden Workload-Identität:
 
   ```sh
   cd ~/quest
@@ -48,7 +46,13 @@ text: |
   unset token
   ```
 
-  In Aufgabe 037 bindest du den ServiceAccount reader an eine Role im Namespace, die nur `get` auf die benannte ConfigMap `route` in der zentralen API-Gruppe erlaubt. Prüfe mit der Workload-Identität: Lesen von `route` muss erlaubt, Lesen von `restricted` und Auflisten von Secrets müssen verboten sein. Der eigene Zugriff eines Administrators belegt die Rechte des Workloads nicht.
+  ## Ablehnungen der richtigen Grenze zuordnen
+
+  Eine nicht akzeptierte Token-Audience kann HTTP 401 verursachen. Vergleiche die Audience-Metadaten mit einem Credential, das von derselben API akzeptiert wird. Das Dekodieren der Payload verifiziert nicht ihre Signatur. Eine authentifizierte Identität ohne Berechtigung kann HTTP 403 erhalten. Prüfe das tatsächliche RoleBinding und teste anschließend sowohl den erlaubten Lesezugriff auf `route` als auch die vorgesehenen Ablehnungen. Gib Tokens weder in Ausgaben noch in Befehlsargumenten oder Dateien preis.
+
+  Doku: [Security Context](https://kubernetes.io/docs/tasks/configure-pod-container/security-context/) · [ServiceAccounts](https://kubernetes.io/docs/concepts/security/service-accounts/) · [RBAC](https://kubernetes.io/docs/reference/access-authn-authz/rbac/).
+
+  ## Prüfungen für gezielten Lesezugriff auf route
 
   ### Exakte route-reader-Regeln {#route-reader-rule}
 
@@ -62,6 +66,7 @@ text: |
 
   In Quest 037 müssen Lesen von restricted und Auflisten von Secrets für dieselbe Workload-Identität erfolglos bleiben, die route lesen kann. RBAC-Rechte addieren sich: Eine andere RoleBinding oder ClusterRoleBinding kann Zugriff trotz enger route-reader-Role erweitern. Prüfe bei erfolgreicher verbotener Anfrage alle Bindungen des Principals. Jede aktuelle Prüfung sucht zuerst den Pod und liest dessen Zugangsdaten; ein Fehler dort ist von unerwartetem Zugriff zu unterscheiden. Verwende das erfolgreiche route-Lesen als Kontrolle, ohne aus zwei negativen Anfragen alle effektiven Rechte abzuleiten.
 
+  ## Prüfungen für Pod-Admission und Security Context
 
   ### Eingaben für die Sicherheitsprüfung {#q109-security-observer-input}
 
@@ -263,6 +268,7 @@ text: |
   kubectl exec deployment/board -c worker -- wget -qO- -T 3 http://board:8080
   ```
 
+  ## Prüfungen für projiziertes Credential und Audience
 
   ### Automatische Credential-Einbindung {#q114-reader-disable-default-token}
 
@@ -336,6 +342,7 @@ text: |
   command -v python3; kubectl get deployment reader -o name; kubectl get serviceaccount reader -o name
   ```
 
+  ## Prüfungen für unabhängige Workload-Identitäten
 
   ### Leserecht für den benannten Eintrag route {#q125-station-reader-role}
 
@@ -493,4 +500,8 @@ text: |
   ```bash
   test -s /run/dq/facts/0/api-ca.pem; test -s /run/dq/facts/0/api-endpoint; kubectl get deployments,pods
   ```
-source_hash: a371aef6dac29a2c44cde67a8febdf4643573ec8889e40bee31b5acca9fc5203
+
+  ## In den Quests
+
+  Quest 037 erteilt dem Leser `get` auf die ConfigMap `route`. Prüfe den erlaubten Zugriff und verifiziere, dass das Lesen von `restricted` und das Auflisten von Secrets abgelehnt werden. Quest 109 prüft den zugelassenen Security Context sowie das tatsächliche Verhalten des Prozesses und der Mounts. Quest 114 testet das projizierte Reader-Credential mit der erwarteten Audience. Quest 125 verifiziert getrennte Controller und Verbraucher mit eigenen Berechtigungen und prüft die negativen Anfragen.
+source_hash: 524926ba5719ae24e7c8603cdfa454af50055ba2b1fcc1bb7ac02b58ef9fd489
