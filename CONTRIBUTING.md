@@ -27,9 +27,18 @@ suite in CI is the merge gate.
 
 Guides are curated in `docs/guide-lessons.yaml`, `docs/guide-topics.yaml` and localized
 snapshots under `docs/guides/`. The English `en.yaml` text is the source of truth: after editing
-it, run `python -m scripts.guide_excerpts` to re-hash it, then update the stale translations;
-translations must preserve operational code. Diagrams render locally with strict SVG
-handling. Screenshots use a synthetic `demo` account and must not reveal passwords or keys.
+it, run `python -m scripts.guide_excerpts` to re-hash it, then update the stale translations.
+Preserve operational code and literal command output. German, Spanish and Polish can
+translate comments and recognized explanatory strings, such as HCL `description` values.
+Keep technical fragments such as paths, flags, identifiers with underscores,
+interpolations and format specifiers verbatim and in order within those strings.
+Enclose technical text that looks like prose in backticks in the English explanation
+where the syntax permits it. This includes bare command names, command phrases such as
+`kubectl get pods`, and plain or hyphenated identifiers such as `backend-name`.
+Preserve the backticked text in each translation.
+
+Diagrams render locally with strict SVG handling. Screenshots use a synthetic `demo`
+account and must not reveal passwords or keys.
 
 Follow [AGENTS.md](AGENTS.md), [SECURITY.md](SECURITY.md) and [release rules](docs/RELEASING.md).
 
