@@ -42,6 +42,48 @@ account and must not reveal passwords or keys.
 
 Follow [AGENTS.md](AGENTS.md), [SECURITY.md](SECURITY.md) and [release rules](docs/RELEASING.md).
 
+## Adding a new language
+
+Use a locale code such as `ro` (Romanian) or `zh` (Chinese) consistently in filenames and preferences. The catalog discovers languages from `locales/<code>/ui.json` on startup. See `LANGUAGE` in `devops_quests/i18n.py` for accepted codes. The browser builds both language selectors from the messages returned by `GET /api/locales` and uses `Intl.DisplayNames` for their labels. The CLI has no separate language registry.
+
+### Translation checklist
+
+Start with the English keys. Translate the values, preserving placeholders, commands, literal output, Markdown links and stable heading IDs.
+
+| Destination | Content |
+| --- | --- |
+| `locales/<code>/ui.json` | Controls, feedback and ICU messages. Preserve argument names and use the target language's plural forms, including `other`. |
+| `locales/<code>/levels.json` and `interview.json` | Skills, stories, interview titles, prompts and answer points. Use the keys referenced by `levels.yaml` and `docs/interview-topics.yaml`. |
+| `quests/<id>/i18n/<code>.yaml` | Every English key for each quest, including stage objectives, hints, debriefs and diagnostic messages. Preserve diagnostic destinations and hint anchors. |
+| `docs/guides/<resource>/i18n/<code>.yaml` | Translate `heading` and `text`. Copy the current English `source_hash` after reviewing the translation against that text. Multiple guide IDs can share one resource. |
+| `docs/guide-topics.yaml` and `docs/guide-lessons.yaml` | Add the language under each title, each lesson's `content`, and its `additional` map wherever present. Preserve the existing profile and example references. |
+
+For a machine translation, add `locales/<code>/metadata.json` with `"translation": "machine"`, `"source_language": "en"` and a nonempty `translation_label` in the target language. Both selectors display that label. A human translation can omit this file.
+
+Lab profile titles and descriptions have a separate English fallback in `labs/profiles.yaml`. A locale can ship using that fallback. Editing a profile also changes its saved-Lab version fingerprint in `devops_quests/labs.py`, so qualify compatibility with saved Labs before changing those fields.
+
+In-sandbox manuals have their own language headings. For translated terminal manuals, inspect `quests/{078,093,099,121}/setup-0.sh` and `MANUAL` in `devops_quests/vault_applications.py`. For the four setup scripts, extend the heading parser and section checks in `tests/test_control_contracts.py`. Check the generated `consumer/README.md` from `MANUAL` separately. Follow the affected-level test rules for setup changes.
+
+### Code blocks and source revisions
+
+Copy fenced blocks verbatim as a starting point. Machine-translated quest, lesson and additional-practice fences must match English exactly. For indexed guide text, `LATIN_GUIDE_LOCALES` in `scripts/validate_i18n.py` explicitly enables localized comments and recognized explanatory strings for German, Spanish and Polish. If Romanian needs that rule, add `ro` there and test a translated comment plus a changed flag that must fail. Preserve technical tokens in order. Other languages use `same_code` in `devops_quests/code_translation.py`, which has specific handling for Cyrillic. For Chinese, retaining English fences works without changing either rule. Machine translations outside the Latin allowlist also receive the exact-fence check.
+
+When changing the English reference, run `.venv/bin/python -m scripts.guide_excerpts`. It refreshes English hashes and the excerpt index. Review the affected translations, practical lesson and Lab coverage before updating their corresponding hashes in the locale files, `docs/guide-lessons.yaml` and `labs/coverage.yaml`. If fences changed, align the coverage block numbers and languages. Adding only a translation uses the existing English hash.
+
+### Verify discovery, coverage and display
+
+Run these commands from an installed checkout:
+
+```sh
+.venv/bin/python -m scripts.validate_i18n --strict
+.venv/bin/python -m pytest -q tests/test_i18n.py tests/test_code_translation.py tests/test_lab_content.py tests/test_diagnostic_guide_links.py tests/test_*_diagnostics_i18n.py tests/test_control_contracts.py tests/test_check_failure_output.py tests/test_*_locale.py
+npm test
+```
+
+Expect zero missing keys, errors and stale hashes. The ICU test in `tests/i18n.test.mjs` reads every locale directory. Some presentation and content tests still enumerate shipped languages, including `tests/test_quest_presentation.py`, `tests/test_005_006.py`, `tests/test_pilot_objective_content.py` and `tests/hint-presentation.test.mjs`. Diagnostic tests such as `tests/test_state_diagnostics_i18n.py` and `tests/test_check_failure_output.py` also list language codes across several lines. To find both styles, run `rg -U -l '"en",\s*"(ru|pl|de|es)"|en.*ru.*pl' tests`. Extend coverage that is intended for every language and add cases for the new locale's plural forms and machine label where applicable.
+
+Restart a disposable app and use a synthetic account. Confirm the new code is in `/api/locales`, select it as the primary language and reload. Check a pluralized label, a quest diagnostic, an interview prompt, and a guide link in the new language. Select it as the reading translation with English primary and verify that the reading area switches while the navigation stays in English.
+
 ## Maintainer preview and releases
 
 A normal task ends with its reviewed PR merged to main after green CI. Tags, releases
