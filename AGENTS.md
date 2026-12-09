@@ -46,7 +46,7 @@ and diagram tests are required (they run in the full suite). Run the real-sandbo
 matrix only when checks, setup scripts or solutions change, and only for affected levels;
 text-only changes need none. Native Linux amd64 is the qualified target; do not invent portability claims.
 
-<!-- BEGIN DIBS INTEGRATION v:2 -->
+<!-- BEGIN DIBS INTEGRATION v:3 -->
 This repo is coordinated by [dibs](https://github.com/abevz/dibs).
 
 - **Canonical protocol**: run `dibs protocol`; source: `https://github.com/abevz/dibs/blob/main/docs/agent-protocol-v1.md`
@@ -54,6 +54,10 @@ This repo is coordinated by [dibs](https://github.com/abevz/dibs).
 - **Identity**: `dibs` automatically infers your agent name and process PID from the process tree. You may optionally override this by exporting `DIBS_ACTOR=<agent-name>`.
 - **Session cycle**: `ready → claim → heartbeat → handoff/close`
 - **Lease tokens**: Agents never pass `--lease-token` on an executed command line, including shell expansion. Use `dibs issue run` for the lifecycle. For unavoidable manual steps, supply `DIBS_LEASE_TOKEN` in the environment or `DIBS_LEASE_TOKEN_FILE` pointing to a private mode-0600 file, and omit the flag.
+- **Manual lifecycle**: Delete the token file only after close, handoff, or release exits 0 (`cmd && rm`, never `cmd; rm` or an always-on cleanup trap). On failure keep the file, reread the version and lease generation with `dibs issue get <id> --json`, check that the generation still matches your claim, fix the cause, and retry within the lease window. If the token is lost, stop and report. Never re-claim by holder name.
+- **Owner recovery**: Agents only propose these commands. Check `--help` first. Use the owner's operator-authenticated `dibs-op` invocation. Every operator command requires `--reason` for the audit trail.
+  - `dibs-op issue operator-release <id> --expected-version latest --reason "<why>"`
+  - `dibs-op issue operator-close <id> --resolution <done|cancelled> --expected-version latest --reason "<why>" [--note …]`
 - **Worktree hygiene**: implement in a sibling worktree when the coordinated checkout is a read/merge anchor; after removing a merged task worktree, use `dibs worktree prune --repo <repo-id>` (or `dibs worktree unregister --worktree <id>` for one known safe record).
 - **Never** edit files without an active claim.
 - **Never** touch the coordinator database.
