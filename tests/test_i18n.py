@@ -227,6 +227,63 @@ def test_validator_rejects_missing_english_changed_code_and_stale_translation(tm
 
 
 @pytest.mark.parametrize(
+    ("language", "label"),
+    [
+        ("de", "Komponentenname"),
+        ("es", "Nombre del componente"),
+        ("pl", "Nazwa składnika"),
+    ],
+)
+def test_guide_validator_allows_latin_labels_but_rejects_code_changes(
+    tmp_path, language, label
+):
+    from scripts.validate_i18n import audit, digest
+
+    name = "guide-fixture"
+    bundle = tmp_path / "docs/guides" / name / "i18n"
+    bundle.mkdir(parents=True)
+    shutil.copytree(ROOT / "locales", tmp_path / "locales")
+    source = (
+        '> ```hcl\n> variable "name" {\n>   description = "Component name"\n'
+        '>   default = "worker-a"\n> }\n> ```'
+    )
+    item = {"resource": name, "source_hash": digest(source)}
+    (tmp_path / "docs/guide-excerpts.json").write_text(json.dumps({name: item}))
+    original = {"text": source, "source_hash": item["source_hash"]}
+    (bundle / "en.yaml").write_text(yaml.safe_dump(original))
+    translated = source.replace("Component name", label)
+    path = bundle / f"{language}.yaml"
+    path.write_text(yaml.safe_dump({**original, "text": translated}))
+    code_error = {"guide": name, "language": language, "error": "code_blocks_changed"}
+    assert audit(tmp_path)["errors"] == []
+
+    changed = translated.replace('default = "worker-a"', 'default = "worker-b"')
+    path.write_text(yaml.safe_dump({**original, "text": changed}))
+    assert code_error in audit(tmp_path)["errors"]
+
+
+@pytest.mark.parametrize(
+    ("before", "after"),
+    [
+        ("${var.name}", "${var.id}"),
+        ("%s", "%d"),
+        ("--force", "--quiet"),
+        ("/tmp/input", "/tmp/output"),
+        ("workerId", "workerName"),
+        ("`kubectl get pods`", "`kubectl get nodes`"),
+        ("`backend-name`", "`backend-label`"),
+    ],
+)
+def test_latin_guide_translation_preserves_technical_fragments(before, after):
+    from scripts.validate_i18n import same_latin_guide_code
+
+    original = f'```hcl\ndescription = "Component name {before}"\n```'
+    translated = f'```hcl\ndescription = "Komponentenname {before}"\n```'
+    assert same_latin_guide_code(original, translated)
+    assert not same_latin_guide_code(original, translated.replace(before, after))
+
+
+@pytest.mark.parametrize(
     "command",
     [
         "kubectl config set-credentials x --token fixture-credential",

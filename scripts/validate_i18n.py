@@ -10,7 +10,16 @@ from pathlib import Path
 import yaml
 
 from devops_quests.catalog import ROOT, public_guide_texts
-from devops_quests.code_translation import fenced_blocks, same_code
+from devops_quests.code_translation import (
+    LATIN_TOKEN,
+    code_tokens,
+    contains_fragment,
+    fenced_blocks,
+    file_layout,
+    quoted_body,
+    same_code,
+    technical_token,
+)
 from devops_quests.diagnostics import (
     diagnostic_destination,
     guide_sections,
@@ -18,6 +27,7 @@ from devops_quests.diagnostics import (
 )
 from devops_quests.i18n import LANGUAGE
 
+LATIN_GUIDE_LOCALES = {"de", "es", "pl"}
 DOTTED_LITERAL = re.compile(
     r"(?<![\w.-])[A-Za-z_][\w-]*(?:\.[A-Za-z_][\w-]*)+(?:/[\w./-]+)?"
 )
@@ -114,9 +124,54 @@ def hint_errors(hints, values, guide_anchors):
                     yield {"key": key, "language": language, "error": "invalid_hint_snippet"}
 
 
+def same_latin_guide_code(original, translated):
+    """Compare guide fences with technical-token parity inside translated prose."""
+    source_blocks = fenced_blocks(original)
+    target_blocks = fenced_blocks(translated)
+    if len(source_blocks) != len(target_blocks):
+        return False
+    for source, target in zip(source_blocks, target_blocks, strict=True):
+        source_lines, target_lines = source.splitlines(), target.splitlines()
+        if source_lines[0] != target_lines[0] or source_lines[-1] != target_lines[-1]:
+            return False
+        fence = re.match(r"^\s*(?:>\s*)*(?:`{3,}|~{3,})(\S*)", source_lines[0])
+        language = fence[1]
+        depth = source_lines[0][: fence.start(1)].count(">")
+        source_wrappers, source_body = quoted_body(source_lines[1:-1], depth)
+        target_wrappers, target_body = quoted_body(target_lines[1:-1], depth)
+        if source_wrappers != target_wrappers:
+            return False
+        if language == "text" and file_layout(source_body):
+            if not file_layout(target_body):
+                return False
+            language = "filetree"
+        source_prose, target_prose = [], []
+        if code_tokens(language, source_body, source_prose) != code_tokens(
+            language, target_body, target_prose
+        ):
+            return False
+        # Diagram labels already permit prose translation with protected syntax.
+        if language == "mermaid":
+            continue
+        for before, after in zip(source_prose, target_prose, strict=True):
+            cursor = 0
+            for match in LATIN_TOKEN.finditer(before):
+                token = match[0].rstrip(".:")
+                if technical_token(token):
+                    found = contains_fragment(token, after, cursor)
+                    if found is None:
+                        return False
+                    cursor += found.end()
+    return True
+
+
 def audit(root=ROOT):
     root = Path(root)
     errors, missing, stale = [], {}, []
+    index = json.loads((root / "docs/guide-excerpts.json").read_text())
+    indexed_guide_bundles = {
+        root / "docs/guides" / item["resource"] / "i18n" for item in index.values()
+    }
     languages = sorted(
         p.name
         for p in (root / "locales").iterdir()
@@ -161,14 +216,18 @@ def audit(root=ROOT):
             HYPHENATED_LITERAL.findall(text)
         )
 
-    def exact_machine_code(label, values):
+    def exact_machine_code(label, values, indexed_guide=False):
         for language in machine_languages:
             for key, source in values.get("en", {}).items():
                 target = values.get(language, {}).get(key)
                 if target is None:
                     continue
                 try:
-                    if fenced_blocks(source) != fenced_blocks(target):
+                    # The indexed guide pass checks these fences with the prose rule.
+                    latin_guide_text = (
+                        indexed_guide and key == "text" and language in LATIN_GUIDE_LOCALES
+                    )
+                    if not latin_guide_text and fenced_blocks(source) != fenced_blocks(target):
                         errors.append(
                             {
                                 "bundle": label,
@@ -313,9 +372,8 @@ def audit(root=ROOT):
             if absent:
                 missing.setdefault(language, {})[label] = absent
         resources[str(directory) + ("/" + filename if filename else "")] = values
-        exact_machine_code(label, values)
+        exact_machine_code(label, values, indexed_guide=directory in indexed_guide_bundles)
 
-    index = json.loads((root / "docs/guide-excerpts.json").read_text())
     lesson_files = {}
     for name in ("guide-lessons.yaml", "guide-topics.yaml"):
         path = root / "docs" / name
@@ -420,7 +478,12 @@ def audit(root=ROOT):
                     {"guide": name, "language": language, "reason": "snapshot_changed"}
                 )
             try:
-                if not same_code(original, translation.get("text", "")):
+                compare_code = (
+                    same_latin_guide_code
+                    if language in LATIN_GUIDE_LOCALES
+                    else same_code
+                )
+                if not compare_code(original, translation.get("text", "")):
                     errors.append(
                         {
                             "guide": name,
