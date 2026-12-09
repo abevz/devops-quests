@@ -2,20 +2,47 @@ heading: Private DNS recovery
 text: '# Private DNS recovery
 
 
-  A DNS name is translated to an address before a client connects. These quests use a private CoreDNS clone, not the cluster-wide DNS service. The `Corefile` configures its listener and plugins: `hosts` maps a name to an address, and `ttl` controls how long a result can be cached. The supplied `expected-dns-address` contains the intended address; `dns-config.yaml`, `dns.yaml`, `dns-service.yaml` and `client.yaml` show the ConfigMap, DNS workload, Service ports and client settings.
+  ## Trace the lookup from the client to the HTTP endpoint
 
 
-  A Pod with `dnsPolicy: None` uses the explicitly listed nameservers. The DNS Service receives TCP and UDP queries on port 53 and forwards them to the clone''s port 1053. Inspect the private configuration with `kubectl get configmap station-dns -o yaml` and the Service with `kubectl get service station-dns -o yaml`. After changing its ConfigMap, restart only this bay''s Deployment with `kubectl rollout restart deployment/station-dns` and wait with `kubectl rollout status deployment/station-dns --timeout=90s`.
+  1. Read the expected record in `expected-dns-address`. Find the mounted `Corefile`, the resolver Deployment, its Service, and the client DNS settings in `dns-config.yaml`, `dns.yaml`, `dns-service.yaml`, and `client.yaml`. The `hosts` plugin provides the record. Its `ttl` affects how long an earlier answer can remain cached.
+
+  2. Check both TCP and UDP port 53 on the private DNS Service. Both should forward to port 1053 on the resolver. In the client template, `dnsPolicy: None` makes `dnsConfig.nameservers` explicit. Use the private Service ClusterIP.
+
+  3. After a private Corefile change, wait for the resolver Deployment to load it. Query the supplied resolver from the client, then check the HTTP response by hostname. This separates DNS configuration and cached answers from ingress and application failures.
 
 
-  Test resolution from the client, then test the HTTP endpoint: a DNS answer alone does not show that routing or the application works. The address may take time to propagate or expire from a cache. Do not edit `kube-system` DNS or external resolvers.
+  Inspect only the resolver resources belonging to this bay:
 
 
-  References: [Kubernetes DNS configuration](https://kubernetes.io/docs/tasks/administer-cluster/dns-custom-nameservers/), [CoreDNS hosts plugin](https://coredns.io/plugins/hosts/).
+  ```bash
+
+  kubectl get configmap station-dns -o yaml
+
+  kubectl get service station-dns -o yaml
+
+  ```
 
 
-  In quest 110, the client must use the private DNS Service and resolve `station.internal` to the controller Service address in `expected-dns-address`. Repair the private Corefile, restart the supplied DNS Deployment and wait for propagation; then test ingress routing separately.
+  If the Corefile required a change, restart the supplied resolver and wait for rollout:
 
+
+  ```bash
+
+  kubectl rollout restart deployment/station-dns
+
+  kubectl rollout status deployment/station-dns --timeout=90s
+
+  ```
+
+
+  A direct reply from the private Service shows which address that resolver returns. A client may still use an earlier address until its cache expires. If the reply is correct and HTTP fails, check the selected ingress, Service port, and backend readiness.
+
+
+  Docs: [Kubernetes DNS configuration](https://kubernetes.io/docs/tasks/administer-cluster/dns-custom-nameservers/) · [CoreDNS hosts plugin](https://coredns.io/plugins/hosts/).
+
+
+  ## Private resolver checks
 
 
   ### Corefile used by the resolver {#q105-resolver-corefile-command}
@@ -122,6 +149,8 @@ text: '# Private DNS recovery
   ```
 
 
+  ## Client DNS and ingress checks
+
 
   ### Client DNS policy {#q110-client-dns-policy}
 
@@ -174,5 +203,9 @@ text: '# Private DNS recovery
 
   ```
 
-  '
-source_hash: d428d29542f5472cf9a665e837b5988e19ef974fe6969fb30e3a86e67b8a6bb5
+
+  ## In the quests
+
+
+  In quest 105, test `north.station.internal` against the supplied board address and then check the response from the client. In quest 110, the client uses the private DNS Service to resolve `station.internal` to the controller Service address in `expected-dns-address`. Repair and restart the supplied resolver, then verify ingress separately. Keep changes inside the private resolver resources.'
+source_hash: 4d16ba34d6a6232cc436bccf55339c189f5121dc6062f7b301d36c39453c05e7

@@ -1,21 +1,48 @@
 heading: Naprawa prywatnego DNS
-text: '# Naprawa prywatnego DNS
+text: '# Przywracanie działania prywatnego DNS
 
 
-  Nazwa DNS jest tłumaczona na adres przed połączeniem klienta. Te zadania używają prywatnej kopii CoreDNS, a nie DNS całego klastra. `Corefile` konfiguruje nasłuch i wtyczki: `hosts` mapuje nazwę na adres, a `ttl` określa czas buforowania wyniku. Dostarczony `expected-dns-address` zawiera właściwy adres; `dns-config.yaml`, `dns.yaml`, `dns-service.yaml` i `client.yaml` pokazują ConfigMap, workload DNS, porty Service i ustawienia klienta.
+  ## Prześledź rozwiązywanie nazwy od klienta do endpointu HTTP
 
 
-  Pod z `dnsPolicy: None` używa jawnie podanych serwerów nazw. Service DNS odbiera zapytania TCP i UDP na porcie 53 i przekazuje je na port 1053 kopii. Sprawdź prywatną konfigurację przez `kubectl get configmap station-dns -o yaml`, a Service przez `kubectl get service station-dns -o yaml`. Po zmianie ConfigMap zrestartuj tylko Deployment tej zatoki przez `kubectl rollout restart deployment/station-dns` i poczekaj przez `kubectl rollout status deployment/station-dns --timeout=90s`.
+  1. Odczytaj oczekiwany rekord w `expected-dns-address`. Znajdź podmontowany `Corefile`, Deployment resolvera, jego Service oraz ustawienia DNS klienta w `dns-config.yaml`, `dns.yaml`, `dns-service.yaml` i `client.yaml`. Rekord zapewnia plugin `hosts`. Jego `ttl` określa, jak długo wcześniejsza odpowiedź może pozostać w pamięci podręcznej.
+
+  2. Sprawdź port 53 zarówno przez TCP, jak i UDP na prywatnym Service DNS. Oba protokoły powinny przekazywać ruch na port 1053 resolvera. W szablonie klienta `dnsPolicy: None` oznacza, że `dnsConfig.nameservers` jest ustawione jawnie. Użyj prywatnego ClusterIP Service.
+
+  3. Po zmianie prywatnego Corefile poczekaj, aż Deployment resolvera go wczyta. Z klienta odpytaj dostarczony resolver, a następnie sprawdź odpowiedź HTTP, używając nazwy hosta. Pozwala to odróżnić konfigurację DNS i odpowiedzi z pamięci podręcznej od problemów z ingress i aplikacją.
 
 
-  Sprawdź rozwiązywanie nazwy z klienta, a następnie endpoint HTTP: sama odpowiedź DNS nie dowodzi działania routingu ani aplikacji. Propagacja adresu lub wygaśnięcie bufora mogą potrwać. Nie zmieniaj DNS `kube-system` ani zewnętrznych resolverów.
+  Sprawdzaj wyłącznie zasoby resolvera należące do tego bay:
 
 
-  Źródła: [konfiguracja DNS Kubernetes](https://kubernetes.io/docs/tasks/administer-cluster/dns-custom-nameservers/), [wtyczka hosts CoreDNS](https://coredns.io/plugins/hosts/).
+  ```bash
+
+  kubectl get configmap station-dns -o yaml
+
+  kubectl get service station-dns -o yaml
+
+  ```
 
 
-  W zadaniu 110 klient ma używać prywatnego DNS Service i rozwiązywać `station.internal` na adres Service kontrolera z `expected-dns-address`. Popraw prywatny Corefile, zrestartuj dostarczony DNS Deployment i poczekaj na propagację, a następnie osobno sprawdź routing ingress.
+  Jeśli Corefile wymagał zmiany, uruchom ponownie dostarczony resolver i poczekaj na zakończenie rollout:
 
+
+  ```bash
+
+  kubectl rollout restart deployment/station-dns
+
+  kubectl rollout status deployment/station-dns --timeout=90s
+
+  ```
+
+
+  Bezpośrednia odpowiedź prywatnego Service pokazuje, jaki adres zwraca ten resolver. Klient może nadal używać wcześniejszego adresu, dopóki nie wygaśnie jego pamięć podręczna. Jeśli odpowiedź jest prawidłowa, a HTTP nie działa, sprawdź wybrany ingress, port Service i gotowość backendu.
+
+
+  Dokumentacja: [Konfiguracja DNS w Kubernetes](https://kubernetes.io/docs/tasks/administer-cluster/dns-custom-nameservers/) · [Plugin hosts w CoreDNS](https://coredns.io/plugins/hosts/).
+
+
+  ## Kontrola prywatnego resolvera
 
 
   ### Corefile używany przez resolver {#q105-resolver-corefile-command}
@@ -122,6 +149,8 @@ text: '# Naprawa prywatnego DNS
   ```
 
 
+  ## Kontrola DNS klienta i ingress
+
 
   ### Polityka DNS klienta {#q110-client-dns-policy}
 
@@ -174,5 +203,9 @@ text: '# Naprawa prywatnego DNS
 
   ```
 
-  '
-source_hash: d428d29542f5472cf9a665e837b5988e19ef974fe6969fb30e3a86e67b8a6bb5
+
+  ## W zadaniach
+
+
+  W zadaniu 105 sprawdź, czy `north.station.internal` rozwiązuje się na dostarczony adres boarda, a następnie skontroluj odpowiedź z klienta. W zadaniu 110 klient korzysta z prywatnego Service DNS, aby rozwiązać `station.internal` na adres Service kontrolera podany w `expected-dns-address`. Napraw i uruchom ponownie dostarczony resolver, a potem osobno sprawdź ingress. Ogranicz zmiany do zasobów prywatnego resolvera.'
+source_hash: 4d16ba34d6a6232cc436bccf55339c189f5121dc6062f7b301d36c39453c05e7

@@ -1,485 +1,807 @@
 heading: Автомасштабирование и восстановление gateway
-text: |
-  # Автомасштабирование и восстановление gateway
+text: '# Автомасштабирование и восстановление gateway
 
-  Autoscaling требует существующей scale target, пригодного знаменателя метрики и реальной входящей работы. CPU utilization связывает usage с requested CPU; отсутствие request мешает расчёту. Правильные ресурсы не создают demand. Изучайте условия HPA, ссылки на цель, метрики Pod и заданный интерфейс обработки. Наблюдайте реальные завершения вместе с числом реплик; синтетическая обработка не является production performance SLO.
 
-  На втором этапе задания 130 listener Gateway принимает соединения, а HTTPRoute выбирает backend Service по host и порту. Изучите `gateway.yaml`, `route.yaml` и сохранённые класс, URL и namespace контроллера в `gateway-target.json`. Проверьте Gateway Accepted и route ResolvedRefs, а в настоящих системах также parent и поколение; отдельное условие может устареть или относиться к другому parent.
+  ## Проследи входные данные автомасштабирования
 
-  NetworkPolicy выбирает целевые Pod. Peer с namespaceSelector и podSelector выбирает Pod, удовлетворяющие обоим условиям в этом namespace; отдельные peer означали бы альтернативы. Сравните точную структуру одного правила `board-ingress` из задания с `ingress-policy.yaml`, затем проверьте сохранённый URL с разрешённым Host, закрытым Host и прямой доступ клиента. У неудачного запроса может быть несколько причин, поэтому сам по себе он не доказывает причину. Одноразовый адаптер и его приватные послабления TLS не являются производственной конфигурацией.
 
-  Источники: [HPA](https://kubernetes.io/docs/tasks/run-application/horizontal-pod-autoscale/), [HTTPRoute](https://gateway-api.sigs.k8s.io/reference/api-types/httproute/), [NetworkPolicy](https://kubernetes.io/docs/reference/kubernetes-api/networking/network-policy-v1/).
+  1. Убедись, что HPA указывает на нужную нагрузку, а worker задаёт запрос CPU. Utilization сравнивает наблюдаемое потребление с запрошенным CPU. Без запроса HPA не может вычислить это отношение.
 
-  Проверьте ресурсы и состояние метрик:
+  2. Отдельно проверь метрики, условия HPA, текущее и желаемое число реплик. Направь работу через выданный обработчик запросов и наблюдай за счётчиками завершений вместе с готовыми репликами.
+
 
   ```sh
+
   cd ~/quest
+
   kubectl get deployment board -o yaml
+
   kubectl get hpa board -o yaml
+
   kubectl top pods -l app=board
+
   ```
 
-  На втором этапе задания 130 отдельно проверьте маршрут и политику:
+
+  Если метрик нет, проверь их доступность и настройки ресурсов worker до изменения цели. Если число реплик растёт, а завершения остановились, проверь обработчик запросов и его worker.
+
+
+  ## Проверь маршрут и политику входящего трафика
+
+
+  1. Сравни класс и listener в `gateway.yaml`, а также родителя, hostname, backend Service и порт в `route.yaml` с `gateway-target.json`. Прочитай `Accepted` и `ResolvedRefs` у нужного родителя и для текущего поколения.
+
+  2. Сравни выданное правило `board-ingress` с `ingress-policy.yaml`. Политика выбирает Pod назначения. Один peer с `namespaceSelector` и `podSelector` требует совпадения обоих селекторов. Отдельные peer задают альтернативы.
+
+  3. Проверь выданный URL с разрешённым Host, с несовпадающим Host и сравни с прямым доступом из выданного клиента. При сбое запроса раздельно проверь выбор маршрута, политику входящего трафика и здоровье нагрузки.
+
 
   ```sh
+
   kubectl get gateway,httproute,networkpolicy -o yaml
+
   ```
 
-  В задании 113 подключение к listener Gateway и ссылки на Service backend — независимые решения контроллера. Рассматривайте запрошенного родителя в контексте сохранённого listener, контроллера и текущего поколения HTTPRoute. Accepted не означает ResolvedRefs, а условия другого родителя или старого поколения не подтверждают текущее здоровье. Сохраняйте идентичность объектов маршрутизации и определения listener Gateway, сравнивая оба условия с реальным трафиком подходящего и закрытого Host.
+
+  Проверяй listener и текущее присоединение отдельно от ответа нагрузки. Для проверки присоединения сравни запрошенного родителя с сохранёнными listeners и контроллером:
+
 
   ```sh
+
   cd ~/quest
+
   cat gateway-target.json attachment-contract.json
+
   kubectl get gateway,httproute,service -o yaml
+
   ```
+
+
+  Если статус здоровый, а трафик не проходит, проверь, что состояния относятся к одному родителю и текущему поколению. Затем посмотри фактический порт Service и готовность backend.
+
+
+  Документация: [HPA](https://kubernetes.io/docs/tasks/run-application/horizontal-pod-autoscale/) · [HTTPRoute](https://gateway-api.sigs.k8s.io/reference/api-types/httproute/) · [NetworkPolicy](https://kubernetes.io/docs/reference/kubernetes-api/networking/network-policy-v1/).
+
+
+  ## Проверки автомасштабирования и завершения работы
 
 
   ### Запрос CPU у worker {#q112-board-cpu-request}
 
-  Запрос CPU у worker мог отсутствовать или отличаться от 100m, меняя базу расчёта утилизации. Проверьте фактическое значение CPU у worker.
+
+  Запрос CPU у worker мог отсутствовать или отличаться от 100m, меняя базу расчёта утилизации. Проверь фактическое значение CPU у worker.
+
 
   ```bash
-  kubectl get deployment board -o json | jq '.spec.template.spec.containers[] | select(.name == "worker") | .resources.requests.cpu'
+
+  kubectl get deployment board -o json | jq ''.spec.template.spec.containers[] | select(.name == "worker") | .resources.requests.cpu''
+
   ```
+
 
   ### Лимит CPU у worker {#q112-board-cpu-limit}
 
-  У worker мог отсутствовать лимит CPU либо быть другое значение. Проверьте действующий лимит и сравните с 200m.
+
+  У worker мог отсутствовать лимит CPU либо быть другое значение. Проверь действующий лимит и сравни с 200m.
+
 
   ```bash
-  kubectl get deployment board -o json | jq '.spec.template.spec.containers[] | select(.name == "worker") | .resources.limits.cpu'
+
+  kubectl get deployment board -o json | jq ''.spec.template.spec.containers[] | select(.name == "worker") | .resources.limits.cpu''
+
   ```
+
 
   ### Минимум реплик {#q112-hpa-minimum-replicas}
 
-  HPA мог потерять нижнюю границу масштабирования. Проверьте minReplicas и сохраните одну реплику.
+
+  HPA мог потерять нижнюю границу масштабирования. Проверь minReplicas и сохрани одну реплику.
+
 
   ```bash
-  kubectl get hpa board -o jsonpath='{.spec.minReplicas}'
+
+  kubectl get hpa board -o jsonpath=''{.spec.minReplicas}''
+
   ```
+
 
   ### Максимум реплик {#q112-hpa-maximum-replicas}
 
-  HPA может не масштабироваться до двух реплик либо превышать допустимый максимум. Проверьте maxReplicas и сохраните значение два.
+
+  HPA может не масштабироваться до двух реплик либо превышать допустимый максимум. Проверь maxReplicas и сохрани значение два.
+
 
   ```bash
-  kubectl get hpa board -o jsonpath='{.spec.maxReplicas}'
+
+  kubectl get hpa board -o jsonpath=''{.spec.maxReplicas}''
+
   ```
+
 
   ### Целевая утилизация CPU {#q112-hpa-cpu-target}
 
-  Подходящие CPU-метрики могли отсутствовать, использовать другой тип цели или давать другой эффективный порог. Проверьте, что у каждой подходящей цели тип Utilization и положительное значение. Наименьшее из этих значений должно быть ровно 50 процентов.
+
+  Подходящие CPU-метрики могли отсутствовать, использовать другой тип цели или давать другой эффективный порог. Проверь, что у каждой подходящей цели тип Utilization и положительное значение. Наименьшее из этих значений должно быть ровно 50 процентов.
+
 
   ```bash
-  kubectl get hpa board -o json | jq '.spec.metrics'
+
+  kubectl get hpa board -o json | jq ''.spec.metrics''
+
   ```
+
 
   ### Готовые реплики board {#q112-board-ready-replica-count}
 
-  HPA мог запросить больше мощности, пока один Pod board ещё не готов. Проверьте события Pod и дождитесь двух готовых реплик в статусе Deployment.
+
+  HPA мог запросить больше мощности, пока один Pod board ещё не готов. Проверь события Pod и дождись двух готовых реплик в статусе Deployment.
+
 
   ```bash
-  kubectl get deployment board -o jsonpath='{.status.readyReplicas}'; kubectl get pods -l app=board
+
+  kubectl get deployment board -o jsonpath=''{.status.readyReplicas}''; kubectl get pods -l app=board
+
   ```
+
 
   ### Текущее число реплик по HPA {#q112-hpa-current-replica-count}
 
-  Контроллер мог ещё не увидеть две реплики либо следить за другой нагрузкой. Сравните currentReplicas со связанным Deployment.
+
+  Контроллер мог ещё не увидеть две реплики либо следить за другой нагрузкой. Сравни currentReplicas со связанным Deployment.
+
 
   ```bash
-  kubectl get hpa board -o jsonpath='{.status.currentReplicas}'
+
+  kubectl get hpa board -o jsonpath=''{.status.currentReplicas}''
+
   ```
+
 
   ### Желаемое число реплик по HPA {#q112-hpa-desired-replica-count}
 
-  Контроллер может по-прежнему рекомендовать одну реплику из-за низкой нагрузки CPU или отсутствия метрики. Проверьте желаемое число после устойчивой нагрузки через предоставленный client.
+
+  Контроллер может по-прежнему рекомендовать одну реплику из-за низкой нагрузки CPU или отсутствия метрики. Проверь желаемое число после устойчивой нагрузки через предоставленный client.
+
 
   ```bash
-  kubectl get hpa board -o jsonpath='{.status.desiredReplicas}'
+
+  kubectl get hpa board -o jsonpath=''{.status.desiredReplicas}''
+
   ```
+
 
   ### Наблюдаемая утилизация CPU {#q112-hpa-observed-cpu-utilization}
 
-  Утилизация CPU могла отсутствовать или не превышать 50 процентов. Проверьте текущую метрику CPU ресурса или контейнера worker при устойчивой нагрузке через выданный обработчик.
+
+  Утилизация CPU могла отсутствовать или не превышать 50 процентов. Проверь текущую метрику CPU ресурса или контейнера worker при устойчивой нагрузке через выданный обработчик.
+
 
   ```bash
-  kubectl get hpa board -o json | jq '.status.currentMetrics'
+
+  kubectl get hpa board -o json | jq ''.status.currentMetrics''
+
   ```
+
 
   ### Условие активного масштабирования {#q112-hpa-scaling-active}
 
-  Автоскейлер мог не получить метрики или не найти цель масштабирования. Проверьте reason и message у ScalingActive и дождитесь True.
+
+  Автоскейлер мог не получить метрики или не найти цель масштабирования. Проверь reason и message у ScalingActive и дождись True.
+
 
   ```bash
-  kubectl get hpa board -o json | jq '.status.conditions[] | select(.type == "ScalingActive")'
+
+  kubectl get hpa board -o json | jq ''.status.conditions[] | select(.type == "ScalingActive")''
+
   ```
+
 
   ### Наблюдаемые метрики worker {#q112-board-metrics-availability}
 
-  API метрик мог ещё не отдавать CPU в millicores для текущих Pod board. Проверьте живые метрики перед оценкой масштабирования.
+
+  API метрик мог ещё не отдавать CPU в millicores для текущих Pod board. Проверь живые метрики перед оценкой масштабирования.
+
 
   ```bash
+
   kubectl top pods -l app=board --no-headers
+
   ```
+
 
   ### Фактический ответ board {#q112-board-live-workload-response}
 
-  Масштабирование может быть верным, пока Service отдаёт старый ответ или не имеет доступного endpoint. Запросите board из client и сравните тело с north-112.
+
+  Масштабирование может быть верным, пока Service отдаёт старый ответ или не имеет доступного endpoint. Запроси board из client и сравни тело с north-112.
+
 
   ```bash
+
   kubectl exec deployment/client -- wget -qO- -T 3 http://board:8080
+
   ```
+
 
   ### Сохранённые идентификаторы нагрузок {#q112-preserved-load-deployments}
 
-  Выданные Deployment board или client могли пересоздать под прежним именем. Сравните оба UID с зафиксированными и правьте существующие объекты.
+
+  Выданные Deployment board или client могли пересоздать под прежним именем. Сравни оба UID с зафиксированными и правь существующие объекты.
+
 
   ```bash
+
   kubectl get deployment board client -o custom-columns=NAME:.metadata.name,UID:.metadata.uid
+
   ```
+
 
   ### Сохранённый обработчик запросов {#q112-preserved-load-handler}
 
-  Мог измениться выданный образ или ConfigMap обработчика, либо текущий worker использует другие байты. Сверьте исходные образы, UID ConfigMap, хэш содержимого и файл обработчика в контейнере.
+
+  Мог измениться выданный образ или ConfigMap обработчика, либо текущий worker использует другие байты. Сверь исходные образы, UID ConfigMap, хэш содержимого и файл обработчика в контейнере.
+
 
   ```bash
-  kubectl get deployment board client -o json | jq '.items[] | {name: .metadata.name, images: [.spec.template.spec.containers[].image]}'; kubectl exec deployment/board -c worker -- sha256sum /tmp/site/cgi-bin/process
+
+  kubectl get deployment board client -o json | jq ''.items[] | {name: .metadata.name, images: [.spec.template.spec.containers[].image]}''; kubectl exec deployment/board -c worker -- sha256sum /tmp/site/cgi-bin/process
+
   ```
+
 
   ### Идентификатор и цель HPA {#q112-hpa-preserved-scale-target}
 
-  HPA могли пересоздать, либо он масштабирует другой объект. Сравните UID с исходным и проверьте, что scaleTargetRef указывает на apps/v1 Deployment board.
+
+  HPA могли пересоздать, либо он масштабирует другой объект. Сравни UID с исходным и проверь, что scaleTargetRef указывает на apps/v1 Deployment board.
+
 
   ```bash
-  kubectl get hpa board -o json | jq '{uid: .metadata.uid, target: .spec.scaleTargetRef}'
+
+  kubectl get hpa board -o json | jq ''{uid: .metadata.uid, target: .spec.scaleTargetRef}''
+
   ```
+
 
   ### Текущие обслуживающие worker {#q112-current-serving-workers}
 
-  У сохранённого Deployment board могло не быть двух текущих Pod с готовыми работающими worker на выданном образе. После масштабирования проверьте идентификатор, желаемые реплики и текущий worker в каждом Pod.
+
+  У сохранённого Deployment board могло не быть двух текущих Pod с готовыми работающими worker на выданном образе. После масштабирования проверь идентификатор, желаемые реплики и текущий worker в каждом Pod.
+
 
   ```bash
+
   kubectl get deployment board -o wide; kubectl get replicasets,pods -l app=board -o wide
+
   ```
+
 
   ### Счётчики выполнения обработчика {#q112-handler-completion-progress}
 
-  Выданный обработчик мог перестать завершать запросы при правильном числе реплик. Проверьте счётчик каждого текущего worker между наблюдениями. Счётчики не должны уменьшаться, а общий прирост должен быть положительным.
+
+  Выданный обработчик мог перестать завершать запросы при правильном числе реплик. Проверь счётчик каждого текущего worker между наблюдениями. Счётчики не должны уменьшаться, а общий прирост должен быть положительным.
+
 
   ```bash
-  kubectl exec deployment/board -c worker -- sh -c 'test -f /tmp/work-completions && wc -l < /tmp/work-completions'
+
+  kubectl exec deployment/board -c worker -- sh -c ''test -f /tmp/work-completions && wc -l < /tmp/work-completions''
+
   ```
+
 
   ### Входы проверки мощности {#q112-autoscaling-input-observer}
 
-  Проверка входов может остановиться до определения ошибки ресурса или сохранённой реализации. Проверьте инструменты и доступ к выданным Deployment и входам обработчика.
+
+  Проверка входов может остановиться до определения ошибки ресурса или сохранённой реализации. Проверь инструменты и доступ к выданным Deployment и входам обработчика.
+
 
   ```bash
+
   command -v python3; kubectl get deployment board client -o name
+
   ```
+
 
   ### Входы проверки нагрузки {#q112-autoscaling-demand-observer}
 
-  Проверка масштабирования может остановиться без конкретного условия при ошибке процесса или исходных данных. Проверьте инструменты и доступ к HPA и текущей нагрузке.
+
+  Проверка масштабирования может остановиться без конкретного условия при ошибке процесса или исходных данных. Проверь инструменты и доступ к HPA и текущей нагрузке.
+
 
   ```bash
+
   command -v python3; kubectl get hpa board -o name; kubectl get pods -l app=board
+
   ```
+
+
+  ## Проверки listener и присоединения маршрута
+
 
   ### Приватный GatewayClass {#q113-gateway-private-class}
 
-  Gateway мог ссылаться на класс другого контроллера либо не читается исходная запись. Сравните gatewayClassName у station с выданным приватным классом.
+
+  Gateway мог ссылаться на класс другого контроллера либо не читается исходная запись. Сравни gatewayClassName у station с выданным приватным классом.
+
 
   ```bash
-  kubectl get gateway station -o jsonpath='{.spec.gatewayClassName}'
+
+  kubectl get gateway station -o jsonpath=''{.spec.gatewayClassName}''
+
   ```
+
 
   ### Принятие текущего Gateway {#q113-gateway-current-accepted}
 
-  Gateway мог быть отклонён или показывать принятие прежнего поколения. Проверьте Accepted и observedGeneration у действующего Gateway.
+
+  Gateway мог быть отклонён или показывать принятие прежнего поколения. Проверь Accepted и observedGeneration у действующего Gateway.
+
 
   ```bash
-  kubectl get gateway station -o json | jq '{generation: .metadata.generation, conditions: .status.conditions}'
+
+  kubectl get gateway station -o json | jq ''{generation: .metadata.generation, conditions: .status.conditions}''
+
   ```
+
 
   ### Ссылка на родителя в том же namespace {#q113-route-same-namespace-parent}
 
-  Route мог ссылаться на другого родителя или namespace. Проверьте parentRefs на Gateway station в том же namespace, что и route.
+
+  Route мог ссылаться на другого родителя или namespace. Проверь parentRefs на Gateway station в том же namespace, что и route.
+
 
   ```bash
-  kubectl get httproute board -o json | jq '.spec.parentRefs'
+
+  kubectl get httproute board -o json | jq ''.spec.parentRefs''
+
   ```
+
 
   ### Разрешённые имена хостов {#q113-route-only-allowed-host}
 
-  Route мог пропустить north.station.internal или добавить другое имя. Сравните набор уникальных имён с единственным выданным хостом.
+
+  Route мог пропустить north.station.internal или добавить другое имя. Сравни набор уникальных имён с единственным выданным хостом.
+
 
   ```bash
-  kubectl get httproute board -o json | jq '.spec.hostnames'
+
+  kubectl get httproute board -o json | jq ''.spec.hostnames''
+
   ```
+
 
   ### Service активных backend {#q113-route-active-backend-service}
 
-  Активный backend мог ссылаться на другой Service или namespace, либо в правиле нет ссылки с положительным весом. Проверьте активные ссылки каждого правила на местный Service board.
+
+  Активный backend мог ссылаться на другой Service или namespace, либо в правиле нет ссылки с положительным весом. Проверь активные ссылки каждого правила на местный Service board.
+
 
   ```bash
-  kubectl get httproute board -o json | jq '.spec.rules[].backendRefs'
+
+  kubectl get httproute board -o json | jq ''.spec.rules[].backendRefs''
+
   ```
+
 
   ### Порт активных backend {#q113-route-active-backend-port}
 
-  Route может указывать верный Service, пока активные ссылки используют 8099. Проверьте все backend с положительным весом и укажите порт Service 8080.
+
+  Route может указывать верный Service, пока активные ссылки используют 8099. Проверь все backend с положительным весом и укажи порт Service 8080.
+
 
   ```bash
-  kubectl get httproute board -o json | jq '.spec.rules[].backendRefs[] | select((.weight // 1) > 0) | {name, port}'
+
+  kubectl get httproute board -o json | jq ''.spec.rules[].backendRefs[] | select((.weight // 1) > 0) | {name, port}''
+
   ```
+
 
   ### Принятие на родителе {#q113-route-parent-acceptance}
 
-  Запрошенный listener мог отсутствовать или не принимать route. Найдите Accepted=True в записях родителей и прочитайте reason.
+
+  Запрошенный listener мог отсутствовать или не принимать route. Найди Accepted=True в записях родителей и прочитай reason.
+
 
   ```bash
-  kubectl get httproute board -o json | jq '.status.parents[] | {parentRef, accepted: [.conditions[] | select(.type == "Accepted")]}'
+
+  kubectl get httproute board -o json | jq ''.status.parents[] | {parentRef, accepted: [.conditions[] | select(.type == "Accepted")]}''
+
   ```
+
 
   ### Разрешённые ссылки на родителе {#q113-route-parent-resolved-backends}
 
-  Родитель мог принять route, не разрешив backend Service или порт. Проверьте ResolvedRefs и исправьте ссылку, которую контроллер не нашёл.
+
+  Родитель мог принять route, не разрешив backend Service или порт. Проверь ResolvedRefs и исправь ссылку, которую контроллер не нашёл.
+
 
   ```bash
-  kubectl get httproute board -o json | jq '.status.parents[] | {parentRef, resolved: [.conditions[] | select(.type == "ResolvedRefs")]}'
+
+  kubectl get httproute board -o json | jq ''.status.parents[] | {parentRef, resolved: [.conditions[] | select(.type == "ResolvedRefs")]}''
+
   ```
+
 
   ### Оба условия на одном родителе {#q113-route-same-parent-conditions}
 
-  Accepted и ResolvedRefs могут быть истинны в разных записях родителей. Проверьте оба значения на одной записи, прежде чем считать подключение завершённым.
+
+  Accepted и ResolvedRefs могут быть истинны в разных записях родителей. Проверь оба значения на одной записи, прежде чем считать подключение завершённым.
+
 
   ```bash
-  kubectl get httproute board -o json | jq '.status.parents[] | {parentRef, conditions}'
+
+  kubectl get httproute board -o json | jq ''.status.parents[] | {parentRef, conditions}''
+
   ```
+
 
   ### Сохранённые идентификаторы доставки {#q113-preserved-gateway-delivery-objects}
 
-  Замена могла изменить идентификатор Gateway, route, Service или Deployment, а текущий worker мог получить другой образ. Сверьте UID и образы с зафиксированными записями.
+
+  Замена могла изменить идентификатор Gateway, route, Service или Deployment, а текущий worker мог получить другой образ. Сверь UID и образы с зафиксированными записями.
+
 
   ```bash
-  kubectl get gateway station -o jsonpath='{.metadata.uid}'; kubectl get httproute board -o jsonpath='{.metadata.uid}'; kubectl get deployment board client -o wide
+
+  kubectl get gateway station -o jsonpath=''{.metadata.uid}''; kubectl get httproute board -o jsonpath=''{.metadata.uid}''; kubectl get deployment board client -o wide
+
   ```
+
 
   ### Исходные listeners {#q113-preserved-gateway-listeners}
 
-  Правка Gateway для устаревшего route могла изменить выданный список listeners. Сравните весь текущий список с исходным и восстановите ссылку route на совместимый listener.
+
+  Правка Gateway для устаревшего route могла изменить выданный список listeners. Сравни весь текущий список с исходным и восстанови ссылку route на совместимый listener.
+
 
   ```bash
-  kubectl get gateway station -o json | jq '.spec.listeners'
+
+  kubectl get gateway station -o json | jq ''.spec.listeners''
+
   ```
+
 
   ### Совместимый listener и контроллер {#q113-matching-controller-listener}
 
-  Статус родителя мог относиться к другому контроллеру или несовместимому listener. Сравните запрошенный и наблюдаемый parentRef, section и port с HTTP-listener station и выданным контроллером.
+
+  Статус родителя мог относиться к другому контроллеру или несовместимому listener. Сравни запрошенный и наблюдаемый parentRef, section и port с HTTP-listener station и выданным контроллером.
+
 
   ```bash
-  kubectl get httproute board -o json | jq '{requested: .spec.parentRefs, observed: .status.parents}'; kubectl get gateway station -o json | jq '.spec.listeners'
+
+  kubectl get httproute board -o json | jq ''{requested: .spec.parentRefs, observed: .status.parents}''; kubectl get gateway station -o json | jq ''.spec.listeners''
+
   ```
+
 
   ### Условия для текущего поколения {#q113-current-route-generation}
 
-  Совместимый родитель мог сохранить старые Accepted или ResolvedRefs. Дождитесь обоих True в записи нужного контроллера для текущего поколения HTTPRoute.
+
+  Совместимый родитель мог сохранить старые Accepted или ResolvedRefs. Дождись обоих True в записи нужного контроллера для текущего поколения HTTPRoute.
+
 
   ```bash
-  kubectl get httproute board -o json | jq '{generation: .metadata.generation, parents: .status.parents}'
+
+  kubectl get httproute board -o json | jq ''{generation: .metadata.generation, parents: .status.parents}''
+
   ```
+
 
   ### HTTP для разрешённого хоста {#q113-gateway-allowed-host-http}
 
-  Даже при статусе подключения может отсутствовать ответ либо работать другой backend. Запросите выданный URL Gateway из client с Host north.station.internal и сравните с north-113.
+
+  Даже при статусе подключения может отсутствовать ответ либо работать другой backend. Запроси выданный URL Gateway из client с Host north.station.internal и сравни с north-113.
+
 
   ```bash
-  url=$(jq -r .url /run/dq/facts/0/gateway-target.json); kubectl exec deployment/client -- wget -qO- -T 3 --header='Host: north.station.internal' "$url"
+
+  url=$(jq -r .url /run/dq/facts/0/gateway-target.json); kubectl exec deployment/client -- wget -qO- -T 3 --header=''Host: north.station.internal'' "$url"
+
   ```
+
 
   ### HTTP для другого хоста {#q113-gateway-unmatched-host-http}
 
-  Слишком широкое правило могло обслуживать closed.station.internal. Отправьте другой Host через тот же Gateway и проверьте отказ запроса.
+
+  Слишком широкое правило могло обслуживать closed.station.internal. Отправь другой Host через тот же Gateway и проверь отказ запроса.
+
 
   ```bash
-  url=$(jq -r .url /run/dq/facts/0/gateway-target.json); kubectl exec deployment/client -- wget -qO- -T 3 --header='Host: closed.station.internal' "$url"
+
+  url=$(jq -r .url /run/dq/facts/0/gateway-target.json); kubectl exec deployment/client -- wget -qO- -T 3 --header=''Host: closed.station.internal'' "$url"
+
   ```
+
 
   ### Входы проверки подключения {#q113-gateway-attachment-observer-input}
 
-  Проверка может остановиться до определения условия, если недоступны рабочий каталог, зафиксированные факты или инструменты. Проверьте инструменты и доступ к Gateway и route.
+
+  Проверка может остановиться до определения условия, если недоступны рабочий каталог, зафиксированные факты или инструменты. Проверь инструменты и доступ к Gateway и route.
+
 
   ```bash
+
   command -v python3; kubectl get gateway station -o name; kubectl get httproute board -o name
+
   ```
+
+
+  ## Проверки ёмкости, маршрута и входящего трафика
 
 
   ### Запрос CPU у worker в board {#q130-storm-board-worker-cpu-request}
 
-  У worker в board может отсутствовать положительный запрос CPU, либо запрос превышает лимит. Сравните значения CPU у именованного контейнера.
+
+  У worker в board может отсутствовать положительный запрос CPU, либо запрос превышает лимит. Сравни значения CPU у именованного контейнера.
+
 
   ```bash
-  kubectl get deployment board -o json | jq '.spec.template.spec.containers[] | select(.name=="worker") | .resources'
+
+  kubectl get deployment board -o json | jq ''.spec.template.spec.containers[] | select(.name=="worker") | .resources''
+
   ```
+
 
   ### Лимит CPU у worker в board {#q130-storm-board-worker-cpu-limit}
 
-  У worker в board может отсутствовать положительный лимит CPU либо лимит выше 200m. Проверьте действующий лимит CPU.
+
+  У worker в board может отсутствовать положительный лимит CPU либо лимит выше 200m. Проверь действующий лимит CPU.
+
 
   ```bash
-  kubectl get deployment board -o json | jq '.spec.template.spec.containers[] | select(.name=="worker") | .resources.limits.cpu'
+
+  kubectl get deployment board -o json | jq ''.spec.template.spec.containers[] | select(.name=="worker") | .resources.limits.cpu''
+
   ```
+
 
   ### Цель CPU и ссылка на масштабируемый объект {#q130-storm-hpa-cpu-target}
 
-  HPA может ссылаться на другую нагрузку или использовать другую метрику CPU. Проверьте ссылку на Deployment board из apps/v1 и единственную цель CPU Resource типа Utilization со значением 50 процентов.
+
+  HPA может ссылаться на другую нагрузку или использовать другую метрику CPU. Проверь ссылку на Deployment board из apps/v1 и единственную цель CPU Resource типа Utilization со значением 50 процентов.
+
 
   ```bash
-  kubectl get hpa board -o json | jq '{target: .spec.scaleTargetRef, metrics: .spec.metrics}'
+
+  kubectl get hpa board -o json | jq ''{target: .spec.scaleTargetRef, metrics: .spec.metrics}''
+
   ```
+
 
   ### Текущая утилизация CPU {#q130-storm-hpa-current-cpu}
 
-  HPA может не показывать текущее значение утилизации CPU Resource выше 50 процентов. Проверьте текущую метрику при нагрузке на нужный сервис.
+
+  HPA может не показывать текущее значение утилизации CPU Resource выше 50 процентов. Проверь текущую метрику при нагрузке на нужный сервис.
+
 
   ```bash
-  kubectl get hpa board -o json | jq '.status.currentMetrics'
+
+  kubectl get hpa board -o json | jq ''.status.currentMetrics''
+
   ```
+
 
   ### Класс Gateway для station {#q130-storm-gateway-class}
 
-  Gateway station может использовать другой класс, или запись класса может быть недоступна. Сравните gatewayClassName с выданным gateway-target.json.
+
+  Gateway station может использовать другой класс, или запись класса может быть недоступна. Сравни gatewayClassName с выданным gateway-target.json.
+
 
   ```bash
-  jq -er .class /run/dq/facts/0/gateway-target.json; kubectl get gateway station -o jsonpath='{.spec.gatewayClassName}'
+
+  jq -er .class /run/dq/facts/0/gateway-target.json; kubectl get gateway station -o jsonpath=''{.spec.gatewayClassName}''
+
   ```
+
 
   ### Принятие Gateway контроллером {#q130-storm-gateway-accepted}
 
-  Gateway station может ещё не показывать Accepted=True. Проверьте его условия и причину, указанную контроллером.
+
+  Gateway station может ещё не показывать Accepted=True. Проверь его условия и причину, указанную контроллером.
+
 
   ```bash
-  kubectl get gateway station -o json | jq '.status.conditions'
+
+  kubectl get gateway station -o json | jq ''.status.conditions''
+
   ```
+
 
   ### Фактический backend маршрута {#q130-storm-effective-http-route}
 
-  Выданный запрос может не попадать под маршрут, либо выбранное правило ведёт часть трафика с положительным весом на другой backend или порт. Сверьте Host north.station.internal и выданный URL с выбранным правилом и портом Service board.
+
+  Выданный запрос может не попадать под маршрут, либо выбранное правило ведёт часть трафика с положительным весом на другой backend или порт. Сверь Host north.station.internal и выданный URL с выбранным правилом и портом Service board.
+
 
   ```bash
-  jq -er .url /run/dq/facts/0/gateway-target.json; kubectl get httproute board -o json | jq '.spec | {hostnames,rules}'; kubectl get service board -o json | jq '.spec.ports'
+
+  jq -er .url /run/dq/facts/0/gateway-target.json; kubectl get httproute board -o json | jq ''.spec | {hostnames,rules}''; kubectl get service board -o json | jq ''.spec.ports''
+
   ```
+
 
   ### Разрешённые ссылки маршрута {#q130-storm-route-reference-status}
 
-  HTTPRoute может не читаться, или ни одна запись родителя не показывает ResolvedRefs=True. Проверьте условия родителей и ссылки на backend.
+
+  HTTPRoute может не читаться, или ни одна запись родителя не показывает ResolvedRefs=True. Проверь условия родителей и ссылки на backend.
+
 
   ```bash
-  kubectl get httproute board -o json | jq '.status.parents[]? | {parentRef, conditions}'
+
+  kubectl get httproute board -o json | jq ''.status.parents[]? | {parentRef, conditions}''
+
   ```
+
 
   ### Входящий трафик от выданного Gateway {#q130-storm-gateway-ingress-policy}
 
-  Политика board-ingress может выбирать неверные Pod или разрешать более широкий источник либо порт. Проверьте Ingress, оба селектора в одном peer для gateway и только TCP 8080.
+
+  Политика board-ingress может выбирать неверные Pod или разрешать более широкий источник либо порт. Проверь Ingress, оба селектора в одном peer для gateway и только TCP 8080.
+
 
   ```bash
+
   kubectl get networkpolicy board-ingress -o yaml; jq -er .namespace /run/dq/facts/0/gateway-target.json
+
   ```
+
 
   ### Фактический ответ через Gateway {#q130-storm-live-gateway-response}
 
-  Запрос с правильным Host через выданный Gateway может завершиться ошибкой или вернуть другие данные. Повторите запрос из client и сравните ответ с north-130.
+
+  Запрос с правильным Host через выданный Gateway может завершиться ошибкой или вернуть другие данные. Повтори запрос из client и сравни ответ с north-130.
+
 
   ```bash
-  url=$(jq -er .url /run/dq/facts/0/gateway-target.json); kubectl exec deployment/client -c worker -- wget -qO- -T 3 --header='Host: north.station.internal' "$url"
+
+  url=$(jq -er .url /run/dq/facts/0/gateway-target.json); kubectl exec deployment/client -c worker -- wget -qO- -T 3 --header=''Host: north.station.internal'' "$url"
+
   ```
+
 
   ### Запрет прямого доступа к board {#q130-storm-live-direct-denial}
 
-  Клиент может по-прежнему обращаться напрямую к board:8080. Повторите прямой запрос и проверьте политики, разрешающие трафик от client к board.
+
+  Клиент может по-прежнему обращаться напрямую к board:8080. Повтори прямой запрос и проверь политики, разрешающие трафик от client к board.
+
 
   ```bash
+
   kubectl exec deployment/client -c worker -- wget -qO- -T 2 http://board:8080
+
   ```
+
 
   ### Отказ для другого Host {#q130-storm-live-wrong-host-denial}
 
-  Выданный URL может отсутствовать, или Gateway по-прежнему обслуживает closed.station.internal. Проверьте URL и повторите запрос с этим Host, чтобы убедиться в отказе.
+
+  Выданный URL может отсутствовать, или Gateway по-прежнему обслуживает closed.station.internal. Проверь URL и повтори запрос с этим Host, чтобы убедиться в отказе.
+
 
   ```bash
-  url=$(jq -er .url /run/dq/facts/0/gateway-target.json); kubectl exec deployment/client -c worker -- wget -qO- -T 2 --header='Host: closed.station.internal' "$url"
+
+  url=$(jq -er .url /run/dq/facts/0/gateway-target.json); kubectl exec deployment/client -c worker -- wget -qO- -T 2 --header=''Host: closed.station.internal'' "$url"
+
   ```
+
 
   ### Минимум реплик HPA {#q130-hpa-minimum-replicas}
 
-  HPA мог потерять нижнюю границу масштабирования. Проверьте minReplicas и сохраните одну реплику.
+
+  HPA мог потерять нижнюю границу масштабирования. Проверь minReplicas и сохрани одну реплику.
+
 
   ```bash
-  kubectl get hpa board -o jsonpath='{.spec.minReplicas}'
+
+  kubectl get hpa board -o jsonpath=''{.spec.minReplicas}''
+
   ```
+
 
   ### Максимум реплик HPA {#q130-hpa-maximum-replicas}
 
-  HPA может не масштабироваться до двух реплик либо превышать допустимый максимум. Проверьте maxReplicas и сохраните значение два.
+
+  HPA может не масштабироваться до двух реплик либо превышать допустимый максимум. Проверь maxReplicas и сохрани значение два.
+
 
   ```bash
-  kubectl get hpa board -o jsonpath='{.spec.maxReplicas}'
+
+  kubectl get hpa board -o jsonpath=''{.spec.maxReplicas}''
+
   ```
+
 
   ### Готовые реплики board {#q130-board-ready-replica-count}
 
-  HPA мог запросить больше мощности, пока один Pod board ещё не готов. Проверьте события Pod и дождитесь двух готовых реплик в статусе Deployment.
+
+  HPA мог запросить больше мощности, пока один Pod board ещё не готов. Проверь события Pod и дождись двух готовых реплик в статусе Deployment.
+
 
   ```bash
-  kubectl get deployment board -o jsonpath='{.status.readyReplicas}'; kubectl get pods -l app=board
+
+  kubectl get deployment board -o jsonpath=''{.status.readyReplicas}''; kubectl get pods -l app=board
+
   ```
+
 
   ### Текущее число реплик по HPA {#q130-hpa-current-replica-count}
 
-  Контроллер мог ещё не увидеть две реплики либо следить за другой нагрузкой. Сравните currentReplicas со связанным Deployment.
+
+  Контроллер мог ещё не увидеть две реплики либо следить за другой нагрузкой. Сравни currentReplicas со связанным Deployment.
+
 
   ```bash
-  kubectl get hpa board -o jsonpath='{.status.currentReplicas}'
+
+  kubectl get hpa board -o jsonpath=''{.status.currentReplicas}''
+
   ```
+
 
   ### Желаемое число реплик по HPA {#q130-hpa-desired-replica-count}
 
-  Контроллер может ещё рекомендовать одну реплику из-за низкой нагрузки CPU или отсутствия метрики. Сравните его статус с текущей метрикой CPU.
+
+  Контроллер может ещё рекомендовать одну реплику из-за низкой нагрузки CPU или отсутствия метрики. Сравни его статус с текущей метрикой CPU.
+
 
   ```bash
-  kubectl get hpa board -o jsonpath='{.status.desiredReplicas}'
+
+  kubectl get hpa board -o jsonpath=''{.status.desiredReplicas}''
+
   ```
+
 
   ### Данные проверки worker {#q130-storm-worker-observer-input}
 
-  Проверка ресурсов worker могла остановиться до вывода конкретного условия. Проверьте чтение Deployment board и доступность команды Python.
+
+  Проверка ресурсов worker могла остановиться до вывода конкретного условия. Проверь чтение Deployment board и доступность команды Python.
+
 
   ```bash
+
   kubectl get deployment board -o name; command -v python3
+
   ```
+
 
   ### Данные проверки HPA {#q130-storm-hpa-observer-input}
 
-  Проверка HPA могла остановиться до вывода конкретного условия. Проверьте чтение HPA board и доступность команды Python.
+
+  Проверка HPA могла остановиться до вывода конкретного условия. Проверь чтение HPA board и доступность команды Python.
+
 
   ```bash
+
   kubectl get hpa board -o name; command -v python3
+
   ```
+
 
   ### Данные проверки маршрута {#q130-storm-route-observer-input}
 
-  Проверка маршрута могла остановиться до вывода конкретного условия. Проверьте выданные данные о запросе и доступность HTTPRoute и Service для чтения.
+
+  Проверка маршрута могла остановиться до вывода конкретного условия. Проверь выданные данные о запросе и доступность HTTPRoute и Service для чтения.
+
 
   ```bash
+
   test -s /run/dq/facts/0/gateway-target.json; kubectl get httproute board; kubectl get service board
+
   ```
+
 
   ### Данные проверки входящей политики {#q130-storm-policy-observer-input}
 
-  Проверка политики ingress могла остановиться до вывода конкретного условия. Проверьте сохранённые данные Gateway и текущие NetworkPolicy и Deployment.
+
+  Проверка политики ingress могла остановиться до вывода конкретного условия. Проверь сохранённые данные Gateway и текущие NetworkPolicy и Deployment.
+
 
   ```bash
+
   test -s /run/dq/facts/0/gateway-target.json; kubectl get networkpolicy board-ingress; kubectl get deployment board
+
   ```
-source_hash: e5d99378056d10be66fca623b26c6d81994a7d9242000224727b7b03ee4e33f4
+
+
+  ## В квестах
+
+
+  В квесте 112 сравни ёмкость и реальную нагрузку по HPA и счётчикам завершений обработчика, сохранив их идентичность. В квесте 113 сверь оба условия у родителя для текущего поколения HTTPRoute и сравни трафик с разрешённым и несовпадающим Host. На втором этапе квеста 130 проверь выданный Gateway и namespace контроллера, единственное правило ingress и все три результата: разрешённый Host, несовпадающий Host и прямой доступ из клиента.'
+source_hash: 977b8e13b22c852def58f3ab1157fa5960a2f452481721760c24ea6af3544e1f

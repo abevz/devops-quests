@@ -1,21 +1,48 @@
 heading: Privates DNS wiederherstellen
-text: '# Privates DNS wiederherstellen
+text: '# Private DNS-Auflösung wiederherstellen
 
 
-  Ein DNS-Name wird vor der Verbindung des Clients in eine Adresse aufgelöst. Diese Quests verwenden einen privaten CoreDNS-Klon, nicht das clusterweite DNS. `Corefile` konfiguriert Listener und Plugins: `hosts` ordnet einen Namen einer Adresse zu, `ttl` begrenzt die Cache-Dauer. Die bereitgestellte `expected-dns-address` enthält die vorgesehene Adresse; `dns-config.yaml`, `dns.yaml`, `dns-service.yaml` und `client.yaml` zeigen ConfigMap, DNS-Workload, Service-Ports und Client-Einstellungen.
+  ## Die Namensauflösung vom Client bis zum HTTP-Endpunkt verfolgen
 
 
-  Ein Pod mit `dnsPolicy: None` verwendet die ausdrücklich angegebenen Nameserver. Der DNS-Service empfängt TCP- und UDP-Anfragen auf Port 53 und leitet sie an Port 1053 des Klons weiter. Prüfe die private Konfiguration mit `kubectl get configmap station-dns -o yaml` und den Service mit `kubectl get service station-dns -o yaml`. Starte nach einer ConfigMap-Änderung nur das Deployment dieser Umgebung mit `kubectl rollout restart deployment/station-dns` neu und warte mit `kubectl rollout status deployment/station-dns --timeout=90s`.
+  1. Lesen Sie den erwarteten Eintrag in `expected-dns-address`. Suchen Sie in `dns-config.yaml`, `dns.yaml`, `dns-service.yaml` und `client.yaml` nach dem eingebundenen `Corefile`, dem Resolver-Deployment, seinem Service und den DNS-Einstellungen des Clients. Das Plugin `hosts` liefert den Eintrag. Seine `ttl` bestimmt, wie lange eine frühere Antwort im Cache bleiben kann.
+
+  2. Prüfen Sie beim privaten DNS-Service Port 53 für TCP und UDP. Beide müssen auf Resolver-Port 1053 weiterleiten. Im Client-Template verlangt `dnsPolicy: None` eine explizite Angabe in `dnsConfig.nameservers`. Verwenden Sie die ClusterIP des privaten Service.
+
+  3. Warten Sie nach einer Änderung am privaten Corefile, bis das Resolver-Deployment die Konfiguration geladen hat. Fragen Sie den bereitgestellten Resolver vom Client aus ab und prüfen Sie anschließend die HTTP-Antwort über den Hostnamen. So lassen sich Resolver-Konfiguration und Cache von Fehlern am Ingress oder in der Anwendung trennen.
 
 
-  Prüfe die Namensauflösung vom Client und danach den HTTP-Endpunkt: Eine DNS-Antwort allein beweist weder Routing noch die Anwendung. Verteilung oder Ablauf eines Cache-Eintrags können dauern. Ändere weder `kube-system`-DNS noch externe Resolver.
+  Untersuchen Sie nur die Resolver-Ressourcen dieser Übungsumgebung:
 
 
-  Quellen: [Kubernetes-DNS-Konfiguration](https://kubernetes.io/docs/tasks/administer-cluster/dns-custom-nameservers/), [CoreDNS-hosts-Plugin](https://coredns.io/plugins/hosts/).
+  ```bash
+
+  kubectl get configmap station-dns -o yaml
+
+  kubectl get service station-dns -o yaml
+
+  ```
 
 
-  In Aufgabe 110 muss der Client den privaten DNS-Service nutzen und `station.internal` zur Controller-Service-Adresse aus `expected-dns-address` auflösen. Repariere das private Corefile, starte das bereitgestellte DNS-Deployment neu und warte auf die Verbreitung; prüfe danach das Ingress-Routing getrennt.
+  Wenn das Corefile geändert werden musste, starten Sie den bereitgestellten Resolver neu und warten auf das Rollout:
 
+
+  ```bash
+
+  kubectl rollout restart deployment/station-dns
+
+  kubectl rollout status deployment/station-dns --timeout=90s
+
+  ```
+
+
+  Die direkte Antwort des privaten Service zeigt, welche Adresse dieser Resolver liefert. Ein Client kann bis zum Ablauf seines Cache-Eintrags weiterhin eine frühere Adresse verwenden. Ist die Antwort korrekt und HTTP schlägt fehl, prüfen Sie den gewählten Ingress, den Service-Port und die Bereitschaft der Backends.
+
+
+  Dokumentation: [DNS-Konfiguration in Kubernetes](https://kubernetes.io/docs/tasks/administer-cluster/dns-custom-nameservers/) · [CoreDNS-Plugin hosts](https://coredns.io/plugins/hosts/).
+
+
+  ## Privaten Resolver prüfen
 
 
   ### Corefile des Resolvers {#q105-resolver-corefile-command}
@@ -122,6 +149,8 @@ text: '# Privates DNS wiederherstellen
   ```
 
 
+  ## DNS im Client und Ingress prüfen
+
 
   ### DNS-Richtlinie von client {#q110-client-dns-policy}
 
@@ -174,5 +203,9 @@ text: '# Privates DNS wiederherstellen
 
   ```
 
-  '
-source_hash: d428d29542f5472cf9a665e837b5988e19ef974fe6969fb30e3a86e67b8a6bb5
+
+  ## In den Quests
+
+
+  Prüfen Sie in Quest 105, ob `north.station.internal` zur bereitgestellten Board-Adresse aufgelöst wird, und testen Sie die Antwort vom Client aus. In Quest 110 löst der Client `station.internal` über den privaten DNS-Service zur Controller-Service-Adresse aus `expected-dns-address` auf. Reparieren und starten Sie den bereitgestellten Resolver neu und prüfen Sie danach den Ingress separat. Beschränken Sie Änderungen auf die Ressourcen des privaten Resolvers.'
+source_hash: 4d16ba34d6a6232cc436bccf55339c189f5121dc6062f7b301d36c39453c05e7
