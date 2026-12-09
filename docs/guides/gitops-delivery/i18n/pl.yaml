@@ -1,1822 +1,1179 @@
-heading: Naprawa prywatnego rejestru i GitOps
-text: '# Naprawa prywatnego rejestru i GitOps
+heading: Odtwarzanie prywatnego rejestru i GitOps
+text: |-
+  # Odtwarzanie prywatnego rejestru i GitOps
 
+  ## Prześledź wydanie od źródła do odpowiedzi
 
-  ## Rozdziel granice
+  | Granica | Dowody do porównania |
+  |---|---|
+  | Źródło | Repozytorium, ścieżka, docelowy ref i rozwiązany commit. Dwa refy mogą chwilowo wskazywać ten sam commit. |
+  | Obraz | Dostępność rejestru, zaufanie do CA, zatwierdzony digest manifestu, poświadczenie do pobierania i image ID w działającym Podzie. |
+  | Uzgadnianie | Projekt Application, miejsce docelowe, zaobserwowana rewizja, wdrożenie i zarządzane obiekty. |
+  | Adopcja | Aktualnie zamontowane dane lub zmienne środowiskowe ustawione przy starcie oraz odpowiedź każdego aktywnego odbiorcy. |
 
-
-  Dostępność registry, zaufanie transportu, tożsamość źródła i przyjęcie danych to odrębne obserwacje. Używaj tylko jednorazowej zatoki. Porównuj kontrakty z żywym API; zamrożone zapisy zachowują pierwotne zaufane źródło. Potwierdzenie sterowania opisuje działanie agenta, nie ciągłą dostępność, autoryzację lub przyjęcie danych.
-
+  Odczytaj dostarczone kontrakty w tymczasowym środowisku testowym i porównaj je z działającym API. Potwierdzenie działania kontrolnego zapisuje żądane działanie. Następnie ponownie sprawdź usługę, dostęp i dane.
 
   ## Konsumenci prywatnych obrazów {#private-image-consumers}
 
-
   Klient workstation i kubelet przechowują dane uwierzytelniające niezależnie. Udany uwierzytelniony odczyt nie aktualizuje Secret w namespace. Secret określa dane registry, ale nie instaluje CA w runtime węzła. Zachowaj endpoint, zaufanie certyfikatu, niezmienny obraz, tożsamość kontrolera i obiekt uwierzytelniania.
-
 
   Zdarzenia podów rozróżniają połączenie, certyfikat, autoryzację i brak manifestu. Always steruje rozwiązywaniem i pobieraniem; pamięć obrazu i kontener Ready nie dowodzą ważności zapisanych danych przy kolejnym pobraniu. Prywatnie porównaj Secret z zatwierdzonym źródłem oraz sprawdź rzeczywisty skrót i odwołania własnych podów.
 
-
   Ogólny przykład aktualizuje istniejący dozwolony Secret. Najpierw wybierz obiekt i dostarczoną tożsamość. Nie wypisuje danych uwierzytelniających; base64 to kodowanie, nie szyfrowanie. Obciążenie nadal musi odwoływać się do właściwego obiektu.
 
-
   ```bash
-
   set -euo pipefail
-
   set +x
-
   : "${DQ_PULL_SECRET:?select the existing authorized Secret}"
-
   : "${REGISTRY:?select the approved registry endpoint}"
-
   : "${REGISTRY_USER:?select the supplied registry identity}"
-
   : "${REGISTRY_PASSWORD:?load the private supplied credential}"
-
   export DQ_PULL_SECRET REGISTRY REGISTRY_USER REGISTRY_PASSWORD
-
-  before=$(kubectl get secret "$DQ_PULL_SECRET" -o jsonpath=''{.metadata.uid}'')
-
-  python3 -I - <<''PRIVATE_AUTH'' | kubectl apply -f - >/dev/null
-
+  before=$(kubectl get secret "$DQ_PULL_SECRET" -o jsonpath='{.metadata.uid}')
+  python3 -I - <<'PRIVATE_AUTH' | kubectl apply -f - >/dev/null
   import base64,json,os
-
-  auth=base64.b64encode((os.environ[''REGISTRY_USER'']+'':''+os.environ[''REGISTRY_PASSWORD'']).encode()).decode()
-
-  config={''auths'':{os.environ[''REGISTRY'']:{''auth'':auth}}}
-
-  secret={''apiVersion'':''v1'',''kind'':''Secret'',''metadata'':{''name'':os.environ[''DQ_PULL_SECRET'']},
-
-  ''type'':''kubernetes.io/dockerconfigjson'',''data'':{''.dockerconfigjson'':base64.b64encode(json.dumps(config).encode()).decode()}}
-
+  auth=base64.b64encode((os.environ['REGISTRY_USER']+':'+os.environ['REGISTRY_PASSWORD']).encode()).decode()
+  config={'auths':{os.environ['REGISTRY']:{'auth':auth}}}
+  secret={'apiVersion':'v1','kind':'Secret','metadata':{'name':os.environ['DQ_PULL_SECRET']},
+  'type':'kubernetes.io/dockerconfigjson','data':{'.dockerconfigjson':base64.b64encode(json.dumps(config).encode()).decode()}}
   print(json.dumps(secret))
-
   PRIVATE_AUTH
-
-  test "$(kubectl get secret "$DQ_PULL_SECRET" -o jsonpath=''{.metadata.uid}'')" = "$before"
-
+  test "$(kubectl get secret "$DQ_PULL_SECRET" -o jsonpath='{.metadata.uid}')" = "$before"
   ```
 
+  ## Zapewnij czytelność zatwierdzonej zawartości rejestru
 
-  ## Retencja i zmienne odwołania
+  Tag jest zmiennym odwołaniem do manifestu. Porównaj zdalny spis tagów, odpowiedź manifestu i katalog digestów, używając odpowiedniego typu mediów i nagłówka Docker-Content-Digest. Przed wysłaniem DELETE sprawdź plan usuwania pod kątem chronionych digestów i aliasów. Następnie zweryfikuj chronione manifesty i oczekiwane aliasy. Usuwanie manifestu i zbieranie nieużywanych blobów to oddzielne operacje.
 
+  ## Obserwuj dostarczanie i napraw granicę, na której wystąpił błąd
 
-  Tag wskazuje manifest, a jego skrót określa dokładne bajty. Lokalny tag Docker nie aktualizuje zdalnego registry bez push manifestu. Porównaj listę tagów, odpowiedzi i zatwierdzony katalog skrótów. Uwzględniaj typy manifestów przy odczycie Docker-Content-Digest.
+  W przypadku aktualizacji wyzwalanej zdarzeniem porównaj ustawienia odbiorcy, repozytorium, gałęzi, zdarzenia i podpisu, nie ujawniając wspólnego sekretu. Zestaw wynik dostarczenia od dostawcy z obserwacją po stronie odbiorcy. Następnie sprawdź rewizję Application i zarządzane przez nią obciążenie, aby ustalić, czy zdarzenie przyniosło skutek.
 
+  Jeśli po synchronizacji odpowiedź jest nieaktualna, sprawdź dane wejściowe zamontowane w aktywnych Podach i porównaj je z udostępnioną treścią. Niektóre procesy odczytują dane tylko przy starcie i wymagają obsługiwanego odświeżenia albo ponownego wdrożenia. Sprawdź każdy aktywny, zarządzany Pod i zachowaj tożsamość pierwotnego kontrolera.
 
-  Buduj retencję wokół chronionych tożsamości manifestów. Sprawdź plan przed DELETE i czytelność chronionych manifestów potem. Zachowane tagi także muszą wskazywać właściwą treść: zachowanie skrótu nie zachowuje automatycznie aliasu. Usuwanie manifestów i oczyszczanie blobów to odrębne działania. Nie zastępuj odzyskania usunięciem wolumenu, wyłączeniem TLS lub innym registry.
+  W przypadku nadrzędnej i podrzędnej Application porównaj zamierzone źródło i zarządzany obiekt każdej warstwy. W przypadku ApplicationSet sprawdź generator, szablon i wygenerowaną przez niego Application. Uzgadnianie może cofnąć bezpośrednią zmianę podrzędnego lub wygenerowanego obiektu.
 
+  Dokumentacja: [API rejestru](https://distribution.github.io/distribution/spec/api/) · [Pobieranie obrazów z prywatnego rejestru](https://kubernetes.io/docs/tasks/configure-pod-container/pull-image-private-registry/) · [Webhooki Argo CD](https://argo-cd.readthedocs.io/en/stable/operator-manual/webhook/) · [Adopcja ConfigMap](https://kubernetes.io/docs/tutorials/configuration/updating-configuration-via-a-configmap/).
 
-  ## Zdarzenia i uzgadnianie
-
-
-  Webhook łączy zdarzenie źródła z prywatnym odbiornikiem. Porównuj odbiornik, typ, repozytorium, gałąź i podpis bez ujawniania sekretu. Przyjęcie podpisanego zdarzenia różni się od okresowego odpytywania i uzgodnienia źródła. Łącz wynik dostawcy z uwierzytelnioną obserwacją odbiornika.
-
-
-  Application wiąże repozytorium, ścieżkę, rewizję, projekt i cel. Synced opisuje porównanie źródła, Healthy zdrowie zasobów. Żaden status nie dowodzi odpowiedzi aplikacji. Porównuj rewizję, dane, obiekt Kubernetes i rzeczywistą odpowiedź bez zmiany poprawnej granicy dostępu.
-
-
-  ## Publikacja i przyjęcie
-
-
-  Zamontowany ConfigMap może zmienić projekcję plików, gdy aplikacja nadal podaje kopię z początku procesu. Przyjęcie może wymagać obsługiwanego odświeżenia albo rollout. Zachowaj pierwotny kontroler i program; porównaj każdy aktywny należący do niego pod ze źródłem i odpowiedzią. Nowy zdrowy obiekt nie zachowuje pierwotnej tożsamości.
-
-
-  W app-of-apps rodzic uzgadnia potomną Application, a ona obciążenie. Śledź źródło i właściciela na każdej warstwie. Generator ApplicationSet przekazuje parametry szablonowi; sprawdzaj także wygenerowane obiekty. Kontroler może nadpisać bezpośrednie zmiany. Zachowaj źródło repozytorium, właścicieli, namespace i publikację podczas propagacji.
-
-
-  Aplikacja podrzędna może zastosować poprawne manifesty i wybrać starszą publikację. Porównaj zamontowane źródło z odpowiedzią HTTP. Dla floty porównaj ścieżkę i referencję docelową każdej Application z rozwiązanym commitem. Różne gałęzie mogą chwilowo wskazywać ten sam commit, więc zgodność rewizji nie wystarcza do potwierdzenia właściwego źródła.
-
-
-  Dokumentacja: [API registry](https://distribution.github.io/distribution/spec/api/), [prywatne obrazy](https://kubernetes.io/docs/tasks/configure-pod-container/pull-image-private-registry/), [webhook Argo CD](https://argo-cd.readthedocs.io/en/stable/operator-manual/webhook/), [przyjęcie ConfigMap](https://kubernetes.io/docs/tutorials/configuration/updating-configuration-via-a-configmap/).
-
+  ## Sprawdzenia źródła Git i publikacji
 
   ### Dane wejściowe kontroli Git {#git-environment}
 
-
   Kontrola Git zatrzymała się przed odczytem repozytorium; platform.env może nie istnieć, być nieczytelny lub kończyć się błędem podczas ładowania. Nie udało się sprawdzić zatwierdzonych komunikatów; platform.env, repozytorium, Git lub Python mogą być niedostępne przed kontrolą referencji. Pracuj w ~/quest i przywróć dostarczony platform.env, jeśli został usunięty; plik musi załadować się przed kontrolą Git. Fallback obejmuje też brak Pythona lub błąd uruchomienia Git.
-
 
   ### Pobieranie gałęzi dostarczania {#git-fetch}
 
-
   Pobranie main i release-candidate nie powiodło się; origin może mieć błędny URL, brak dostępu lub brak jednej z gałęzi. `git -C repository ls-remote --heads origin main release-candidate`.
-
 
   ### Bieżąca gałąź i drzewo robocze {#git-worktree}
 
-
   Bieżąca gałąź nie jest main lub nie można jej odczytać; repozytorium może nadal być na release-candidate albo w stanie detached HEAD. Drzewo robocze ma zmiany lub nieśledzone pliki; edycja mogła nie zostać zatwierdzona albo pozostały pliki tymczasowe. `git -C repository status --short --branch`.
-
 
   ### Komunikat w zatwierdzonych obiektach Git {#git-committed-notice}
 
-
   origin/main:notice.txt jest nieczytelny lub różni się od north-41; main mógł nie zostać wysłany albo pobrana referencja jest nieaktualna. HEAD:notice.txt jest nieczytelny lub różni się od north-41; lokalny main może nie zawierać zatwierdzenia kandydata mimo edycji pliku roboczego. `git -C repository show HEAD:notice.txt; git -C repository show origin/main:notice.txt`.
-
 
   ### Opublikowany commit i historia {#git-publication-history}
 
-
   Punkt bazowy nie istnieje, jest nieprawidłowy lub nie jest przodkiem origin/main; opublikowana historia mogła zostać zastąpiona zamiast rozszerzona. HEAD jest nieprawidłowy lub różni się od origin/main; lokalny commit mógł nie zostać wysłany albo referencja zdalna nie została odświeżona. `git -C repository rev-parse HEAD origin/main; git -C repository merge-base --is-ancestor "$(cat baseline-commit)" origin/main`.
 
+  ## Sprawdzenia rejestru, pobierania obrazów i obciążenia
 
   ### Dane kontroli prywatnej aplikacji {#registry-observation}
 
-
   Kontrola replik zatrzymała się przed odczytem board; platform.env może nie istnieć, być nieczytelny lub kończyć się błędem podczas ładowania. Nie udało się sprawdzić prywatnej aplikacji; zmienne środowiska, JSON API, właściciele Deployment lub jednoznaczny kontener worker mogą nie istnieć albo być nieprawidłowe. Kontrola poświadczeń zatrzymała się przed szczegółową diagnostyką; platform.env, zmienne rejestru lub Python mogą być niedostępne. Załaduj platform.env bez wypisywania haseł. Sprawdź Deployment board, ReplicaSety i Pody w przestrzeni bay: aktywne Pody nie są zakończone ani usuwane i należą do Deployment przez kontrolujący ReplicaSet według UID. Brak lub błędna tożsamość worker albo pull Secret może przerwać szczegółowe kontrole.
-
 
   ### Prywatny obraz w aktywnych Podach {#registry-pod-contract}
 
-
   Obraz worker w board lub aktywnych Podach różni się od PRIVATE_IMAGE; szablon mógł zostać zmieniony albo starszy ReplicaSet nadal używa innego obrazu. Worker w board lub aktywnym Podzie nie ma Always; ustawienia pamięci podręcznej lub Pody ze starszego szablonu mogą omijać nowe pobranie z rejestru. Nie znaleziono aktywnego Poda board lub jego efektywne pull Secrets różnią się od samego registry-pull; szablon lub ServiceAccount mógł dodać albo pominąć Secret. Porównaj szablon Deployment i jego aktualne Pody. Edycja szablonu nie zmienia istniejącego Poda; nowy rollout musi go zastąpić. ServiceAccount może dodać efektywne imagePullSecrets przy tworzeniu, więc sprawdź specyfikacje Podów oraz board.yaml.
-
 
   ### Żądana liczba prywatnych odbiorców {#registry-replicas}
 
-
-  Żądana liczba replik nie wynosi 1 lub board jest nieczytelny; skalowanie w dół nie naprawia uwierzytelniania prywatnego obrazu. `kubectl get deployment board -o jsonpath=''{.spec.replicas}''`.
-
+  Żądana liczba replik nie wynosi 1 lub board jest nieczytelny; skalowanie w dół nie naprawia uwierzytelniania prywatnego obrazu. `kubectl get deployment board -o jsonpath='{.spec.replicas}'`.
 
   ### Dokument poświadczeń Docker {#registry-credential-document}
 
-
   registry-pull nie ma obsługiwanego typu poświadczeń Docker; ogólny Secret lub brak czytelnego typu nie zapewnia danych logowania do rejestru. Nie można zdekodować dokumentu poświadczeń Docker; wymagany klucz data, base64, JSON lub unikalność pól JSON mogą być nieprawidłowe. Typ kubernetes.io/dockerconfigjson wymaga data[".dockerconfigjson"] z base64 JSON {"auths":{...}}; kubernetes.io/dockercfg wymaga data[".dockercfg"] z bezpośrednią mapą rejestrów. Powtórzone klucze JSON są odrzucane. Sprawdzaj strukturę bez ujawniania wartości poświadczeń.
-
 
   ### Wpis rejestru i zmienione poświadczenia {#registry-credential-auth}
 
-
   Dane uwierzytelniania są nieczytelne lub bezużyteczne; sprawdź dokładny wpis rejestru, base64 auth z dwukropkiem lub tekstowe pola username/password. Zdekodowane poświadczenia różnią się od platform.env; registry-pull może nadal zawierać stare hasło lub dane innego użytkownika. Klucz wpisu musi dokładnie odpowiadać REGISTRY. Niepuste auth ma pierwszeństwo przed username/password i musi dekodować się do dostarczonego użytkownika, dwukropka i hasła; dodanie osobnych pól nie naprawia starego auth. Aktualizacja Secret nie dowodzi nowego pobrania; sprawdź oddzielnie rollout i HTTP.
-
 
   ### Gotowość i HTTP prywatnego odbiorcy {#registry-consumer-health}
 
-
   board nie zakończył rollout w 3 sekundy; odrzucone poświadczenia rejestru, ponawianie pobrania obrazu lub awaria worker mogą blokować gotowość. Worker nie zwrócił north-42 na localhost:8080; może jeszcze nie działać, exec mógł się nie udać lub zmieniono polecenie HTTP albo treść. `kubectl describe pods; kubectl rollout status deployment/board --timeout=10s`.
 
+  ## Sprawdzenia źródła Application, rewizji i prywatnego digestu
 
   ### Źródło i cel Application {#argo-source-contract}
 
-
-  Źródło lub cel Application nie odpowiada dostarczonemu wydaniu albo dane są nieczytelne; początkowa ścieżka retired nie wskazuje manifests na main. `kubectl get application station -o jsonpath=''{.spec}''; cat application.yaml repository/manifests/board.yaml`. Sprawdź project station, dostarczony GIT_URL, targetRevision main, względny katalog manifests i przestrzeń bay. Lokalny klaster wybiera server https://kubernetes.default.svc bez name albo name in-cluster bez server. Ścieżki absolutne i przejścia do katalogu nadrzędnego nie wskazują wymaganego katalogu.
-
+  Źródło lub cel Application nie odpowiada dostarczonemu wydaniu albo dane są nieczytelne; początkowa ścieżka retired nie wskazuje manifests na main. `kubectl get application station -o jsonpath='{.spec}'; cat application.yaml repository/manifests/board.yaml`. Sprawdź project station, dostarczony GIT_URL, targetRevision main, względny katalog manifests i przestrzeń bay. Lokalny klaster wybiera server https://kubernetes.default.svc bez name albo name in-cluster bez server. Ścieżki absolutne i przejścia do katalogu nadrzędnego nie wskazują wymaganego katalogu.
 
   ### Obserwowana rewizja, synchronizacja i kondycja {#argo-observed-revision}
 
-
-  Nie potwierdzono Synced i Healthy na zdalnym main; uzgadnianie może blokować ścieżka źródła, dostęp do repozytorium, niezdrowe zasoby lub nieczytelna referencja zdalna. `git -C repository ls-remote origin refs/heads/main; kubectl get application station -o jsonpath=''{.status}''; kubectl describe application station`. Ładowanie platform.env lub uruchomienie Git, kubectl albo jq mogło też zakończyć się błędem przed odczytem stanu.
-
+  Nie potwierdzono Synced i Healthy na zdalnym main; uzgadnianie może blokować ścieżka źródła, dostęp do repozytorium, niezdrowe zasoby lub nieczytelna referencja zdalna. `git -C repository ls-remote origin refs/heads/main; kubectl get application station -o jsonpath='{.status}'; kubectl describe application station`. Ładowanie platform.env lub uruchomienie Git, kubectl albo jq mogło też zakończyć się błędem przed odczytem stanu.
 
   ### Rollout i odpowiedź odbiorcy {#argo-consumer-health}
 
-
   Rollout board nie powiódł się lub przekroczył 3 sekundy; Argo mógł jeszcze nie zastosować manifestów albo worker pozostaje niedostępny. Odpowiedź worker nie była north-43 albo exec się nie powiódł; aplikacja zarządzana przez Git może nie istnieć, nie być gotowa lub zwracać zmienioną treść. `kubectl rollout status deployment/board --timeout=10s; kubectl exec deployment/board -c worker -- wget -qO- http://127.0.0.1:8080`.
-
 
   ### Kontrola docelowego digest obrazu {#private-digest-observation}
 
-
   Nie potwierdzono docelowego prywatnego obrazu i gotowego Poda z tym samym digest; parcel:stable może nadal wybierać inny obraz, bieżący worker nie jest gotowy z wymaganym digest albo środowisko lub API są niedostępne. Porównaj intended z release-catalog.txt z szablonem board i bieżącym gotowym worker należącym do Deployment. PRIVATE_IMAGE musi używać wymaganego digest sha256, a obserwowany imageID musi pasować. Początkowy parcel:stable to osobny obraz z inną etykietą, lecz z tą samą odpowiedzią HTTP; samo HTTP nie dowodzi tożsamości. JSON API, zmienne środowiska oraz tożsamości worker i kontrolera muszą być czytelne.
-
 
   ### Efektywne ustawienia pobierania bieżących Podów {#private-consumer-pull-contract}
 
-
   Nie potwierdzono Always i wyłącznie registry-pull w aktywnych Podach board; przyczyną mogą być stare szablony, efektywne referencje pull Secret, brak bieżących Podów lub nieczytelne dane środowiska albo API. Sprawdź szablon Deployment i wszystkie bieżące Pody należące przez kontrolujące ReplicaSety. Worker szablonu i każdy bieżący worker wymagają Always; efektywny pull Secret Podów to wyłącznie registry-pull. Różnice mogą wynikać ze starych szablonów i ServiceAccount. Warunek obserwuje politykę pobierania i nazwy Secret. Przy błędach pobierania osobno sprawdź uwierzytelnianie registry-pull.
-
 
   ### Gotowość po przypięciu obrazu {#private-digest-readiness}
 
-
   Deployment board nie zakończył rollout w 3 sekundy; nowy obraz może jeszcze być pobierany, poświadczenia lub planowanie blokują start albo obserwacja zawiodła. `kubectl describe pods; kubectl rollout status deployment/board --timeout=10s`.
-
 
   ### HTTP oddzielnie od tożsamości obrazu {#private-digest-http}
 
-
   Worker nie zwrócił north-49 na localhost:8080 lub exec zawiódł; Pod może nie być gotowy lub zmieniło się polecenie HTTP albo treść mimo poprawnie zadeklarowanego obrazu. `kubectl exec deployment/board -c worker -- wget -qO- http://127.0.0.1:8080`.
 
-
+  ## Sprawdzenia dostępu do repozytorium i dostarczania wydania
 
   ### Zachowanie pierwotnego Secret repozytorium {#delivery-original-secret-identity}
 
-
-  UID Secret repozytorium zmienił się; odtworzenie station-repository zachowuje nazwę, lecz traci pierwotny obiekt poświadczeń zapisany przy setup.  `source platform.env; kubectl -n "$ARGO_NAMESPACE" get secret station-repository -o jsonpath=''{.metadata.uid}''`.
-
+  UID Secret repozytorium zmienił się; odtworzenie station-repository zachowuje nazwę, lecz traci pierwotny obiekt poświadczeń zapisany przy setup.  `source platform.env; kubectl -n "$ARGO_NAMESPACE" get secret station-repository -o jsonpath='{.metadata.uid}'`.
 
   ### Tożsamość repozytorium w Secret {#delivery-secret-repository-binding}
 
-
   Pierwotny Secret nie wskazuje dostarczonego repozytorium i konta Git jako poświadczeń Argo; stary URL, zmienione username/type lub brak etykiety repository blokują użycie.  `cat delivery-access.json`.
-
 
   ### Przywrócenie zatwierdzonego hasła repozytorium {#delivery-approved-secret-password}
 
-
   Hasło Secret nie odpowiada chronionej zatwierdzonej wartości; dostarczone stare hasło lub niepełna naprawa poświadczeń może blokować uwierzytelnienie Argo w pierwotnym repozytorium.  `cat delivery-access.json`.
-
 
   ### Zachowanie pierwotnego Application {#delivery-original-application-identity}
 
-
-  UID Application board zmienił się; usunięcie i odtworzenie zastępuje pierwotną tożsamość dostarczenia mimo zachowania nazwy i manifestów.  `kubectl get application board -o jsonpath=''{.metadata.uid}''`.
-
+  UID Application board zmienił się; usunięcie i odtworzenie zastępuje pierwotną tożsamość dostarczenia mimo zachowania nazwy i manifestów.  `kubectl get application board -o jsonpath='{.metadata.uid}'`.
 
   ### Prywatna konfiguracja Git z poświadczeniami {#delivery-private-git-configuration}
 
-
   Sprawdzana konfiguracja Git zawiera hasło lub kodowanie Basic i przyznaje prawa grupie/innym; zapis naprawionego nagłówka w szeroko dostępnej konfiguracji może ujawnić działające poświadczenie. Kontrola bada ~/.gitconfig i repository/.git/config, gdy zawierają bieżące hasło Secret lub jego kodowanie Basic. Takie pliki nie mogą mieć bitów praw grupy/innych; konfiguracja bez tych bajtów nie musi mieć tego trybu według tego warunku. Sprawdź tryby bez wyświetlania poświadczeń. `stat -c "%a %n" ~/.gitconfig repository/.git/config`.
-
 
   ### Bezpośredni dostęp do pierwotnego repozytorium {#delivery-direct-git-authority}
 
-
   Git rozwiązuje dostarczony URL na inny adres lub ścieżkę; przepisanie URL może kierować workstation do innego repozytorium mimo przypadkowo zgodnej gałęzi. Rozwiązany URL musi zachować schemat, hostname, port i ścieżkę bez końcowego ukośnika; dane uwierzytelnienia w URL nie zmieniają porównania. Query lub fragment unieważnia obserwację. Zgodny main w innym repozytorium nie potwierdza bezpośredniego dostępu do pierwotnego. `git -C repository config --show-origin --name-only --get-regexp "url.*"`.
-
 
   ### Uwierzytelnienie i obserwacja zdalnego main {#delivery-authenticated-remote-main}
 
-
   Nie można odpytać pierwotnego repozytorium lub main różni się od chronionego wydania; stary nagłówek Authorization na workstation, brak dostępu lub zmieniona zdalna publikacja mogą to wyjaśniać.  `source platform.env; git -C repository ls-remote "$GIT_URL" refs/heads/main`.
-
 
   ### Obserwacja dostępu w limicie czasu {#delivery-access-observation-budget}
 
-
   Obserwacja Git lub Kubernetes przekroczyła limit polecenia lub całości; wolne API, sieć lub endpoint uwierzytelnienia blokują terminowe porównanie dostępu.  `kubectl --request-timeout=2s get application board -o json`.
-
 
   ### Czytelne dane dostępu i obiekty API {#delivery-access-observation-inputs}
 
-
   Nie dało się obserwować dostępu; brak chronionego zapisu lub obiektów, błędny JSON/kodowanie poświadczeń, nieczytelna konfiguracja Git lub błędy API mogą to wyjaśniać.  `cat delivery-access.json; kubectl get application board -o json`.
-
 
   ### Warunek hasła Secret i start obserwacji {#delivery-password-gate-and-startup}
 
-
   Porównanie hasła Secret w kontroli legacy zawiodło lub próba zakończyła się przed markerem; nienaprawione hasło, zmienione oczekiwanie platform.env lub niedostępne dane środowiska/Python mogą to wyjaśniać.  `test -r platform.env; command -v python3`.
-
 
   ### Wąskie prawo naprawy jednego Secret {#delivery-scoped-secret-permissions}
 
-
   Nie potwierdzono wymaganego wąskiego dostępu do Secret; brak patch dla station-repository, zły namespace, szersze list/prawa innego Secret lub niedostępne platform.env lub API mogą to wyjaśniać.  `source platform.env; kubectl auth can-i patch secret/station-repository -n "$ARGO_NAMESPACE"; kubectl auth can-i list secrets -n "$ARGO_NAMESPACE"; kubectl auth can-i patch secret/unrelated -n "$ARGO_NAMESPACE"`.
-
 
   ### Wybór właściwego źródła Git {#delivery-board-git-source}
 
-
   Application board nie wybiera dostarczonego repozytorium, względnej ścieżki manifests i rewizji main lub nie odczytano definicji; stare lub zmienione źródło może uzgadniać inną publikację.  `kubectl get application board -o json`.
-
 
   ### Obserwacja przyjęcia opublikowanego wydania {#delivery-board-release-adoption}
 
-
   Application board nie jest Synced i Healthy przy release-commit lub nie odczytano statusu; naprawione poświadczenia mogą wymagać refresh i uzgodnienia albo wybrane wydanie różni się od obserwowanej rewizji.  `cat release-commit; kubectl get application board -o json`.
-
 
   ### Ukończenie rollout dostarczonej aplikacji {#delivery-board-workload-rollout}
 
-
   Deployment board nie ukończył rollout w 3 sekundy; dostarczenie Git mogło jeszcze nie utworzyć aplikacji, Pody są niedostępne lub obserwacja API zawiodła.  `kubectl rollout status deployment/board --timeout=10s`.
-
 
   ### Obserwacja odpowiedzi Service dla odbiorcy {#delivery-board-service-response}
 
-
   Ścieżka Service board nie zwróciła north-61 lub exec/HTTP zawiódł; niedostarczona aplikacja, błędny routing Service lub stara treść blokuje dotarcie publikacji do odbiorcy.  `kubectl exec deployment/board -c worker -- wget -qO- -T 3 http://board:8080`.
 
-
+  ## Sprawdzenia retencji w rejestrze
 
   ### Wybór wyłącznie zatwierdzonego obsolete digest {#retention-approved-obsolete-selection}
 
-
   Plan retention nie wybiera wyłącznie chronionego obsolete digest lub jest nieczytelny; dostarczony plan wybiera rollback, a wybór według zmiennego tagu lub edytowanego katalogu może trafić w chronione wydanie.  `cat retention.json release-catalog.json`.
-
 
   ### Zachowane manifesty i opublikowane aliasy {#retention-original-registry-and-aliases}
 
-
   Pierwotny registry nie potwierdził stanów manifestów i aliasów; obsolete może pozostać, chronionego digest brakować lub current wskazywać rollback, a zmieniona authority, dane logowania, zaufanie CA, nagłówki digest lub błędy obserwacji też to wyjaśniają. Dostarczony current opublikowano jako rollback po zapisaniu katalogu. Samo usunięcie obsolete nie naprawia aliasu. Sprawdź 200 dla chronionych current/rollback, 404 dla obsolete, current wskazujący zatwierdzony current digest i tag 1 wskazujący rollback. Użyj pierwotnego endpoint, konta i CA z TLS bez podmiany redirect/proxy, zgodnym digest treści i Docker-Content-Digest. Lokalny tag wymaga push dla zdalnego aliasu; usunięcie manifestu nie potwierdza odśmiecania blobs. `cat release-catalog.json registry-source.json; cat retention.json`.
 
-
+  ## Sprawdzenia Git, działających obiektów i dostępności HTTP
 
   ### Przyczyna i obserwacja (068, git_source) {#health-application-git-source}
 
-
   Application może wybierać inne repozytorium, gałąź lub katalog manifestów; porównaj source z platform.env i dostarczonym manifests. Dostarczony setup serwuje wygenerowany katalog i zachowuje port readiness 9090. Rozwiązanie dostarcza pliki publikacji przez Git, wypycha nową potomną rewizję i uzgadnia istniejące obiekty. Obserwuj z ~/quest po wczytaniu platform.env.
 
-
   ```bash
-
   kubectl get application board -o json | jq .spec.source
-
   ```
-
 
   ### Przyczyna i obserwacja (068, git_health) {#health-synced-revision-and-automation}
 
-
   Wydanie może być niesprawne lub niezsynchronizowane albo selfHeal/prune są wyłączone; porównaj status Application, release-commit i flagi automatyzacji. Dostarczony setup serwuje wygenerowany katalog i zachowuje port readiness 9090. Rozwiązanie dostarcza pliki publikacji przez Git, wypycha nową potomną rewizję i uzgadnia istniejące obiekty. Obserwuj z ~/quest po wczytaniu platform.env.
 
-
   ```bash
-
   kubectl get application board -o json | jq "{status:.status,automated:.spec.syncPolicy.automated}"
-
   ```
-
 
   ### Przyczyna i obserwacja (068, git_rollout) {#health-git-declared-readiness}
 
-
   Dostarczona sonda readiness wskazuje 9090; rollout może nie zakończyć się, dopóki aplikacja z Git nie udostępnia publikacji na 8080. Dostarczony setup serwuje wygenerowany katalog i zachowuje port readiness 9090. Rozwiązanie dostarcza pliki publikacji przez Git, wypycha nową potomną rewizję i uzgadnia istniejące obiekty. Obserwuj z ~/quest po wczytaniu platform.env.
 
-
   ```bash
-
   kubectl describe deployment board
-
   ```
-
 
   ### Przyczyna i obserwacja (068, git_http) {#health-service-route-response}
 
-
   Żądanie przez Service może nie docierać lub zwracać inną trasę; porównaj selector, gotowość endpoints i index z dostarczoną publikacją. Dostarczony setup serwuje wygenerowany katalog i zachowuje port readiness 9090. Rozwiązanie dostarcza pliki publikacji przez Git, wypycha nową potomną rewizję i uzgadnia istniejące obiekty. Obserwuj z ~/quest po wczytaniu platform.env.
 
-
   ```bash
-
   kubectl get service board; kubectl get endpointslice -l kubernetes.io/service-name=board
-
   ```
-
 
   ### Przyczyna i obserwacja (068, git_descendant) {#health-published-descendant-commit}
 
-
   Sam patch żywego obiektu nie publikuje nowej rewizji Git; wypchnij potomka zamrożonej bazy i uzgodnij release-commit z origin/main. Dostarczony setup serwuje wygenerowany katalog i zachowuje port readiness 9090. Rozwiązanie dostarcza pliki publikacji przez Git, wypycha nową potomną rewizję i uzgadnia istniejące obiekty. Obserwuj z ~/quest po wczytaniu platform.env.
 
-
   ```bash
-
   git -C repository fetch origin main; git -C repository log --oneline origin/main -3
-
   ```
-
 
   ### Przyczyna i obserwacja (068, probe_0_5) {#health-git-live-agreement-fallback}
 
-
   Polecenie worker, środowisko lub sondy health w Git i live mogą się różnić, albo starsza kontrola rollout/HTTP zawodzi; błędy startu też dają ten fallback. Dostarczony setup serwuje wygenerowany katalog i zachowuje port readiness 9090. Rozwiązanie dostarcza pliki publikacji przez Git, wypycha nową potomną rewizję i uzgadnia istniejące obiekty. Obserwuj z ~/quest po wczytaniu platform.env.
 
-
   ```bash
-
   git -C repository show origin/main:manifests/board.yaml; kubectl get deployment board -o yaml
-
   ```
-
 
   ### Przyczyna i obserwacja (068, publication_identity) {#health-retain-original-object-uids}
 
-
   Odtworzenie Application lub Deployment zmienia zamrożony UID; popraw pierwotne obiekty, zachowując ich tożsamość. Dostarczony setup serwuje wygenerowany katalog i zachowuje port readiness 9090. Rozwiązanie dostarcza pliki publikacji przez Git, wypycha nową potomną rewizję i uzgadnia istniejące obiekty. Obserwuj z ~/quest po wczytaniu platform.env.
 
-
   ```bash
-
   kubectl get application board -o jsonpath="{.metadata.uid}"; kubectl get deployment board -o jsonpath="{.metadata.uid}"
-
   ```
-
 
   ### Przyczyna i obserwacja (068, publication_source) {#health-git-image-and-full-configmap-data}
 
-
   Stara rewizja Application, inne repozytorium/image lub zmiana ConfigMap tylko live naruszają zgodność; porównaj całe data ConfigMap z Git. Dostarczony setup serwuje wygenerowany katalog i zachowuje port readiness 9090. Rozwiązanie dostarcza pliki publikacji przez Git, wypycha nową potomną rewizję i uzgadnia istniejące obiekty. Obserwuj z ~/quest po wczytaniu platform.env.
 
-
   ```bash
-
   kubectl get configmap board-publication -o json; git -C repository show origin/main:manifests/publication.yaml
-
   ```
-
 
   ### Przyczyna i obserwacja (068, publication_projection) {#health-actual-http-root-projection}
 
-
   Serwer HTTP może nadal serwować wygenerowany katalog zamiast zatwierdzonych kluczy ConfigMap; prześledź mounts Git i live do rzeczywistego katalogu serwera. Dostarczony setup serwuje wygenerowany katalog i zachowuje port readiness 9090. Rozwiązanie dostarcza pliki publikacji przez Git, wypycha nową potomną rewizję i uzgadnia istniejące obiekty. Obserwuj z ~/quest po wczytaniu platform.env.
 
-
   ```bash
-
-  kubectl get deployment board -o json | jq .spec.template.spec; kubectl exec deployment/board -c worker -- sh -c ''for p in $(pidof httpd); do readlink /proc/$p/cwd; done''
-
+  kubectl get deployment board -o json | jq .spec.template.spec; kubectl exec deployment/board -c worker -- sh -c 'for p in $(pidof httpd); do readlink /proc/$p/cwd; done'
   ```
-
 
   ### Przyczyna i obserwacja (068, publication_http) {#health-public-http-contract-fields}
 
-
   Odczytany contract.json może mieć inne pola publikacji; porównaj HTTP JSON z zamrożonym kontraktem po uzgodnieniu źródła. Dostarczony setup serwuje wygenerowany katalog i zachowuje port readiness 9090. Rozwiązanie dostarcza pliki publikacji przez Git, wypycha nową potomną rewizję i uzgadnia istniejące obiekty. Obserwuj z ~/quest po wczytaniu platform.env.
 
-
   ```bash
-
   kubectl exec deployment/board -c worker -- wget -qO- -T 3 http://board:8080/contract.json
-
   ```
-
 
   ### Przyczyna i obserwacja (068, publication_budget) {#health-bounded-publication-observation}
 
-
   Polecenie API, Git lub kontenera może przekraczać limit obserwacji; znajdź blokującą operację przed ponowną kontrolą publikacji. Dostarczony setup serwuje wygenerowany katalog i zachowuje port readiness 9090. Rozwiązanie dostarcza pliki publikacji przez Git, wypycha nową potomną rewizję i uzgadnia istniejące obiekty. Obserwuj z ~/quest po wczytaniu platform.env.
 
-
   ```bash
-
   kubectl get application board --request-timeout=3s
-
   ```
-
 
   ### Przyczyna i obserwacja (068, publication_observation) {#health-publication-input-and-api-errors}
 
-
   Nieczytelne receipts, błędne manifesty/JSON lub awarie API/HTTP blokują obserwację; odróżnij je od poprawnie odczytanego, ale niewłaściwego kontraktu HTTP. Dostarczony setup serwuje wygenerowany katalog i zachowuje port readiness 9090. Rozwiązanie dostarcza pliki publikacji przez Git, wypycha nową potomną rewizję i uzgadnia istniejące obiekty. Obserwuj z ~/quest po wczytaniu platform.env.
 
-
   ```bash
-
   git -C repository ls-tree -r --name-only origin/main manifests; kubectl get application board -o json
-
   ```
 
-
+  ## Sprawdzenia uzgadniania sekretów i adopcji
 
   ### Przyczyna i obserwacja (070, secret_git_path) {#secret-first-stage-path-and-sync}
 
-
   Dostarczony Application zaczyna od retired; wybierz manifests i zsynchronizuj release-commit. Pierwszy etap nie wymaga Healthy, gdy Secret jeszcze nie istnieje. Pierwszy etap poprawia ścieżkę Application; drugi poprawia dostarczoną politykę reader i publikuje Secret gotowym sync-secret.sh. Sama poprawna polityka nie tworzy obiektu Kubernetes. Obserwuj z ~/quest po wczytaniu platform.env.
 
-
   ```bash
-
   kubectl get application board -o json | jq "{source:.spec.source,sync:.status.sync}"
-
   ```
-
 
   ### Przyczyna i obserwacja (070, board_env) {#secret-declared-env-reference}
 
-
   ROUTE_SECRET może być powielony, literalny lub wskazywać inny klucz; deklaracja worker wymaga wyłącznie secretKeyRef do route-secret/value w valueFrom, bez pola value. Pierwszy etap poprawia ścieżkę Application; drugi poprawia dostarczoną politykę reader i publikuje Secret gotowym sync-secret.sh. Sama poprawna polityka nie tworzy obiektu Kubernetes. Obserwuj z ~/quest po wczytaniu platform.env.
 
-
   ```bash
-
-  kubectl get deployment board -o json | jq ''.spec.template.spec.containers[] | select(.name=="worker") | .env''
-
+  kubectl get deployment board -o json | jq '.spec.template.spec.containers[] | select(.name=="worker") | .env'
   ```
-
 
   ### Przyczyna i obserwacja (070, probe_0_1) {#secret-stage-zero-helper-startup}
 
-
   Helper środowiska może zawieść przed odczytem Deployment, np. przy importach; błędy API lub struktury aplikacji wewnątrz helper dają board_env. Pierwszy etap poprawia ścieżkę Application; drugi poprawia dostarczoną politykę reader i publikuje Secret gotowym sync-secret.sh. Sama poprawna polityka nie tworzy obiektu Kubernetes. Obserwuj z ~/quest po wczytaniu platform.env.
 
-
   ```bash
-
   python3 -I -c "import dq_check"
-
   ```
-
 
   ### Przyczyna i obserwacja (070, probe_1_2) {#secret-stage-one-helper-startup}
 
-
   Helper środowiska drugiego etapu może zawieść przy starcie przed board_env; sprawdź importy i runtime przed zmianą odwołania Secret. Pierwszy etap poprawia ścieżkę Application; drugi poprawia dostarczoną politykę reader i publikuje Secret gotowym sync-secret.sh. Sama poprawna polityka nie tworzy obiektu Kubernetes. Obserwuj z ~/quest po wczytaniu platform.env.
 
-
   ```bash
-
   python3 -I -c "import dq_check"
-
   ```
-
 
   ### Przyczyna i obserwacja (070, secret_git_health) {#secret-second-stage-source-health}
 
-
   Application może śledzić inne repozytorium/gałąź/rewizję lub być niesprawny bez dostarczonego Secret; porównaj source i status po synchronizacji. Pierwszy etap poprawia ścieżkę Application; drugi poprawia dostarczoną politykę reader i publikuje Secret gotowym sync-secret.sh. Sama poprawna polityka nie tworzy obiektu Kubernetes. Obserwuj z ~/quest po wczytaniu platform.env.
 
-
   ```bash
-
   kubectl get application board -o json | jq "{source:.spec.source,status:.status}"
-
   ```
-
 
   ### Przyczyna i obserwacja (070, secret_rollout) {#secret-missing-input-and-rollout}
 
-
   Brak Secret/klucza może blokować start dostarczonego Pod; sprawdź events i dostarczone wejście przed ponownym oczekiwaniem rollout. Pierwszy etap poprawia ścieżkę Application; drugi poprawia dostarczoną politykę reader i publikuje Secret gotowym sync-secret.sh. Sama poprawna polityka nie tworzy obiektu Kubernetes. Obserwuj z ~/quest po wczytaniu platform.env.
 
-
   ```bash
-
   kubectl get events --sort-by=.metadata.creationTimestamp
-
   ```
-
 
   ### Przyczyna i obserwacja (070, secret_http) {#secret-service-http-route}
 
-
   Service może nie mieć gotowych endpoints lub zwracać inną trasę; sprawdź selector, rollout i HTTP. Sama odpowiedź nie dowodzi wartości środowiska procesu. Pierwszy etap poprawia ścieżkę Application; drugi poprawia dostarczoną politykę reader i publikuje Secret gotowym sync-secret.sh. Sama poprawna polityka nie tworzy obiektu Kubernetes. Obserwuj z ~/quest po wczytaniu platform.env.
 
-
   ```bash
-
   kubectl exec deployment/board -c worker -- wget -qO- -T 3 http://board:8080
-
   ```
 
-
+  ## Sprawdzenia akceptacji webhooka i uzgadniania
 
   ### Naprawa celu istniejącego hook {#hook-existing-receiver-configuration}
 
-
-  Dostarczony hook wskazuje nieaktualny URL odbiorcy; porównaj istniejący hook z zamrożonym adresem, zdarzeniem push JSON i gałęzią main. Błędy API lub środowiska też zatrzymują kontrolę. Setup już wypycha zatwierdzoną publikację, ale istniejący hook wskazuje stary URL. Popraw pierwotny hook i dostarcz przyjęte zdarzenie. Serwer kopiuje zamontowane wejście tylko przy starcie; nowe Pod przez rollout są dozwolone przy zachowaniu pierwotnego controller i specyfikacji template.  `curl -fsS -u "$GIT_USER:$GIT_PASSWORD" "${GIT_URL%/rail/station.git}/api/v1/repos/rail/station/hooks/$(cat /run/dq/facts/0/hook-id)" | jq ''{active,type,url:.config.url,content_type:.config.content_type,events,branch_filter}''`.
-
+  Dostarczony hook wskazuje nieaktualny URL odbiorcy; porównaj istniejący hook z zamrożonym adresem, zdarzeniem push JSON i gałęzią main. Błędy API lub środowiska też zatrzymują kontrolę. Setup już wypycha zatwierdzoną publikację, ale istniejący hook wskazuje stary URL. Popraw pierwotny hook i dostarcz przyjęte zdarzenie. Serwer kopiuje zamontowane wejście tylko przy starcie; nowe Pod przez rollout są dozwolone przy zachowaniu pierwotnego controller i specyfikacji template.  `curl -fsS -u "$GIT_USER:$GIT_PASSWORD" "${GIT_URL%/rail/station.git}/api/v1/repos/rail/station/hooks/$(cat /run/dq/facts/0/hook-id)" | jq '{active,type,url:.config.url,content_type:.config.content_type,events,branch_filter}'`.
 
   ### Wydanie jest już opublikowane {#hook-already-published-descendant-revision}
 
-
   Setup już opublikował docelowego potomka; błąd fetch, niezgodny release-commit lub utrata przodka narusza kontrolę. Porównaj istniejące zapisy z origin/main przed nowym commitem. Setup już wypycha zatwierdzoną publikację, ale istniejący hook wskazuje stary URL. Popraw pierwotny hook i dostarcz przyjęte zdarzenie. Serwer kopiuje zamontowane wejście tylko przy starcie; nowe Pod przez rollout są dozwolone przy zachowaniu pierwotnego controller i specyfikacji template.  `git -C repository fetch origin main; git -C repository log --oneline -3 origin/main; cat release-commit`.
-
 
   ### Zachowanie prywatnego źródła Git {#hook-application-private-source}
 
-
   Application może wybierać inne repozytorium, gałąź lub katalog; zachowaj dostarczone prywatne źródło Git i znormalizowaną ścieżkę manifests. Setup już wypycha zatwierdzoną publikację, ale istniejący hook wskazuje stary URL. Popraw pierwotny hook i dostarcz przyjęte zdarzenie. Serwer kopiuje zamontowane wejście tylko przy starcie; nowe Pod przez rollout są dozwolone przy zachowaniu pierwotnego controller i specyfikacji template.  `kubectl get application board -o json | jq .spec.source`.
-
 
   ### Uzgodnienie docelowej rewizji {#hook-application-reconciled-target}
 
-
   Docelowa rewizja mogła jeszcze nie zostać uzgodniona lub Application jest niesprawny; porównaj sync status i revision z release-commit po naprawie dostarczania zdarzeń. Setup już wypycha zatwierdzoną publikację, ale istniejący hook wskazuje stary URL. Popraw pierwotny hook i dostarcz przyjęte zdarzenie. Serwer kopiuje zamontowane wejście tylko przy starcie; nowe Pod przez rollout są dozwolone przy zachowaniu pierwotnego controller i specyfikacji template.  `kubectl get application board -o json | jq .status`.
-
 
   ### Gotowe Pod przy rollout {#hook-current-rollout-readiness}
 
-
   Bieżące Pod mogą nie być gotowe przy przyjęciu danych lub po rollout; sprawdź events i rollout status, zachowując pierwotny Deployment i specyfikację pod template. Setup już wypycha zatwierdzoną publikację, ale istniejący hook wskazuje stary URL. Popraw pierwotny hook i dostarcz przyjęte zdarzenie. Serwer kopiuje zamontowane wejście tylko przy starcie; nowe Pod przez rollout są dozwolone przy zachowaniu pierwotnego controller i specyfikacji template.  `kubectl rollout status deployment/board --timeout=3s`.
-
 
   ### Przyjęcie publikacji przez nowe Pod {#hook-configmap-adoption-in-current-pod}
 
-
   Dostarczony serwer kopiuje notice ConfigMap tylko przy starcie; uzgodnione dane mogą pozostawić stary HTTP do nowych Pod przez rollout pierwotnego Deployment. Zastąpione tożsamości, zmienione źródło/template, niegotowy Pod, błędny HTTP lub błędy obserwacji też zawodzą. Setup już wypycha zatwierdzoną publikację, ale istniejący hook wskazuje stary URL. Popraw pierwotny hook i dostarcz przyjęte zdarzenie. Serwer kopiuje zamontowane wejście tylko przy starcie; nowe Pod przez rollout są dozwolone przy zachowaniu pierwotnego controller i specyfikacji template. Dla webhook zachowaj pierwotne UID/spec Application, UID/selector/jedną replikę/cały template.spec Deployment i UID/całe zatwierdzone data ConfigMap. Jedyny bieżący własny Pod musi być gotowy z pierwotnym niezmiennym image, command/args i read-only mounts oraz serwować notice. `kubectl get configmap board-publication -o json | jq .data; kubectl get pods -o wide`.
-
 
   ### Odbiorca przyjmuje właściwe zdarzenie {#hook-server-owned-accepted-event-receipt}
 
+  Odbiorca mógł nie przyjąć push przez błędny URL, secret lub filtr zdarzeń hook; sprawdź przyjęcie przez serwer i ponów dostarczanie. Samo żądanie HTTP nie tworzy chronionego potwierdzenia. Setup już wypycha zatwierdzoną publikację, ale istniejący hook wskazuje stary URL. Popraw pierwotny hook i dostarcz przyjęte zdarzenie. Serwer kopiuje zamontowane wejście tylko przy starcie; nowe Pod przez rollout są dozwolone przy zachowaniu pierwotnego controller i specyfikacji template.  `jq '{repo,branch,authenticated}' /run/dq/observations/webhook.json`.
 
-  Odbiorca mógł nie przyjąć push przez błędny URL, secret lub filtr zdarzeń hook; sprawdź przyjęcie przez serwer i ponów dostarczanie. Samo żądanie HTTP nie tworzy chronionego potwierdzenia. Setup już wypycha zatwierdzoną publikację, ale istniejący hook wskazuje stary URL. Popraw pierwotny hook i dostarcz przyjęte zdarzenie. Serwer kopiuje zamontowane wejście tylko przy starcie; nowe Pod przez rollout są dozwolone przy zachowaniu pierwotnego controller i specyfikacji template.  `jq ''{repo,branch,authenticated}'' /run/dq/observations/webhook.json`.
-
-
+  ## Sprawdzenia odtwarzania prywatnego rejestru
 
   ### Start przypisanego registry {#private-registry-original-start-interface}
 
-
   Pierwotny registry jest zatrzymany; złóż obsługiwane żądanie action:start i poczekaj na odpytywanie celów. Brak/błędna struktura żądania, TLS-trust lub autoryzacja mogą blokować pierwotny HTTPS API. Dostarczony registry jest zatrzymany, istniejący pull Secret ma stare credentials, a pierwotny Deployment ma zero replik. Najpierw użyj opisanego interfejsu start przy odpytywaniu celów, potem zaktualizuj istniejący Secret i skaluj pierwotny Deployment do jednej repliki. Zachowaj źródło, trust i pod specification. control/README.md opisuje zwykły UTF-8 registry-repair.json do 4096 bajtów z obiektem dokładnie action:start. Odpytywanie uruchamia tylko przypisaną istniejącą usługę. Odpowiedź idle/rejected/started nie gwarantuje poprawnego uwierzytelnionego API. `jq . registry-repair.json; jq . registry-agent-status.json`.
-
 
   ### Pierwotne authority, trust i credential {#private-registry-original-authority-and-pull-credential}
 
-
-  Dostarczony pull Secret ma stary password; popraw credentials bez odtwarzania UID, zachowując pierwotne registry credentials i CA. Niegotowy image, zmienione źródło/trust, błąd manifestu lub obserwacji też daje fallback. Dostarczony registry jest zatrzymany, istniejący pull Secret ma stare credentials, a pierwotny Deployment ma zero replik. Najpierw użyj opisanego interfejsu start przy odpytywaniu celów, potem zaktualizuj istniejący Secret i skaluj pierwotny Deployment do jednej repliki. Zachowaj źródło, trust i pod specification. Porównaj pierwotne endpoint/user/password hash i dokładne bajty CA; obserwuj zatwierdzony manifest przez sprawdzony TLS bez proxy/redirect, z ograniczonym body i zgodnym obliczonym/header digest. Aktualizuj istniejący UID Secret z dokładnym registry-entry; dopuszczalne Docker config JSON lub dockercfg i auth lub username/password. Nie wypisuj credentials. Starsza kontrola ready-image/pull-reference oraz źródła/credentials są niezależne; błędy i limity czasu dzielą fallback. `kubectl get secret registry-pull -o json | jq ''{uid:.metadata.uid,type,keys:(.data|keys)}''`.
-
+  Dostarczony pull Secret ma stary password; popraw credentials bez odtwarzania UID, zachowując pierwotne registry credentials i CA. Niegotowy image, zmienione źródło/trust, błąd manifestu lub obserwacji też daje fallback. Dostarczony registry jest zatrzymany, istniejący pull Secret ma stare credentials, a pierwotny Deployment ma zero replik. Najpierw użyj opisanego interfejsu start przy odpytywaniu celów, potem zaktualizuj istniejący Secret i skaluj pierwotny Deployment do jednej repliki. Zachowaj źródło, trust i pod specification. Porównaj pierwotne endpoint/user/password hash i dokładne bajty CA; obserwuj zatwierdzony manifest przez sprawdzony TLS bez proxy/redirect, z ograniczonym body i zgodnym obliczonym/header digest. Aktualizuj istniejący UID Secret z dokładnym registry-entry; dopuszczalne Docker config JSON lub dockercfg i auth lub username/password. Nie wypisuj credentials. Starsza kontrola ready-image/pull-reference oraz źródła/credentials są niezależne; błędy i limity czasu dzielą fallback. `kubectl get secret registry-pull -o json | jq '{uid:.metadata.uid,type,keys:(.data|keys)}'`.
 
   ### Zadeklarowany image i żywy wynik pull {#private-registry-declared-always-pull-and-ready-digest}
 
-
-  Zadeklarowany image, polityka Always lub odwołanie registry-pull może się różnić albo gotowy Pod nie zgłasza oczekiwanego digest; zachowaj dostarczoną pull policy i sprawdź żywy wynik image. Dostarczony registry jest zatrzymany, istniejący pull Secret ma stare credentials, a pierwotny Deployment ma zero replik. Najpierw użyj opisanego interfejsu start przy odpytywaniu celów, potem zaktualizuj istniejący Secret i skaluj pierwotny Deployment do jednej repliki. Zachowaj źródło, trust i pod specification.  `kubectl get deployment board -o json | jq ''{containers:.spec.template.spec.containers,pull:.spec.template.spec.imagePullSecrets}''`.
-
+  Zadeklarowany image, polityka Always lub odwołanie registry-pull może się różnić albo gotowy Pod nie zgłasza oczekiwanego digest; zachowaj dostarczoną pull policy i sprawdź żywy wynik image. Dostarczony registry jest zatrzymany, istniejący pull Secret ma stare credentials, a pierwotny Deployment ma zero replik. Najpierw użyj opisanego interfejsu start przy odpytywaniu celów, potem zaktualizuj istniejący Secret i skaluj pierwotny Deployment do jednej repliki. Zachowaj źródło, trust i pod specification.  `kubectl get deployment board -o json | jq '{containers:.spec.template.spec.containers,pull:.spec.template.spec.imagePullSecrets}'`.
 
   ### Jeden gotowy pierwotny odbiorca {#private-registry-original-controller-and-one-ready-consumer}
 
-
-  Deployment zaczyna od zera replik; skaluj pierwotny controller do jednej po naprawie Secret. Zmienione UID/template, niegotowy lub dodatkowy własny Pod, błędne pull odwołanie albo rollout/API też naruszają kontrolę. Dostarczony registry jest zatrzymany, istniejący pull Secret ma stare credentials, a pierwotny Deployment ma zero replik. Najpierw użyj opisanego interfejsu start przy odpytywaniu celów, potem zaktualizuj istniejący Secret i skaluj pierwotny Deployment do jednej repliki. Zachowaj źródło, trust i pod specification.  `kubectl get deployment board -o json | jq ''{uid:.metadata.uid,replicas:.spec.replicas,template:.spec.template.spec}''; kubectl get pods -o wide`.
-
+  Deployment zaczyna od zera replik; skaluj pierwotny controller do jednej po naprawie Secret. Zmienione UID/template, niegotowy lub dodatkowy własny Pod, błędne pull odwołanie albo rollout/API też naruszają kontrolę. Dostarczony registry jest zatrzymany, istniejący pull Secret ma stare credentials, a pierwotny Deployment ma zero replik. Najpierw użyj opisanego interfejsu start przy odpytywaniu celów, potem zaktualizuj istniejący Secret i skaluj pierwotny Deployment do jednej repliki. Zachowaj źródło, trust i pod specification.  `kubectl get deployment board -o json | jq '{uid:.metadata.uid,replicas:.spec.replicas,template:.spec.template.spec}'; kubectl get pods -o wide`.
 
   ### Rzeczywista odpowiedź HTTP odbiorcy {#private-registry-running-consumer-response}
 
-
   Pierwotny odbiorca może nadal być niedostępny po image pull lub zwracać inną trasę; sprawdź rollout i rzeczywisty HTTP worker zamiast samej gotowości registry. Dostarczony registry jest zatrzymany, istniejący pull Secret ma stare credentials, a pierwotny Deployment ma zero replik. Najpierw użyj opisanego interfejsu start przy odpytywaniu celów, potem zaktualizuj istniejący Secret i skaluj pierwotny Deployment do jednej repliki. Zachowaj źródło, trust i pod specification.  `kubectl exec deployment/board -c worker -- wget -qO- -T 3 http://127.0.0.1:8080`.
 
-
+  ## Sprawdzenia prywatnego źródła Git i wydania
 
   ### Odczyt dostarczonych danych {#private-git-provided-input-startup}
 
-
   Dostarczony platform.env może być brakujący, nieczytelny lub błędny, albo obserwacja kończy się przed nazwanym wynikiem; sprawdź składnię i wymagane zmienne bez wypisywania credentials. Fallback pojawia się tylko po błędzie grupy bez jej szczegółowego markera.  `test -r platform.env; bash -n platform.env`.
-
 
   ### Repozytorium źródła {#private-git-source-repository}
 
-
   Aplikacja może wskazywać inne repozytorium albo nie udał się odczyt API; porównaj repoURL z dostarczonym GIT_URL.  `kubectl get application board -o json | jq .spec.source.repoURL`.
-
 
   ### Ścieżka katalogu manifestów {#private-git-manifest-path}
 
-
   Setup pozostawia ścieżkę retired; źródło musi prowadzić do względnego katalogu manifests bez ścieżki bezwzględnej ani przejścia do rodzica.  `kubectl get application board -o json | jq .spec.source.path`.
-
 
   ### Śledzona gałąź {#private-git-tracked-branch}
 
-
   Aplikacja może śledzić inną referencję lub mieć nieczytelne źródło; targetRevision ma wskazywać main.  `kubectl get application board -o json | jq .spec.source.targetRevision`.
-
 
   ### Obserwacja uzgodnienia {#private-git-reconciliation}
 
-
   Błędna ścieżka, nieopublikowana zmiana lub błąd uzgodnienia mogą pozostawić sync.status inne niż Synced; sprawdź conditions i revision aplikacji.  `kubectl get application board -o json | jq .status`.
-
 
   ### Rewizja bieżącego etapu {#private-git-stage-revision}
 
-
   Oczekiwany commit może brakować albo aplikacja zgłasza starszą revision: pierwszy etap używa zamrożonego baseline, drugi opublikowanego roboczego release-commit. Sam Synced nie dowodzi zgodności.  `cat /run/dq/facts/0/baseline-commit release-commit; kubectl get application board -o json | jq .status.sync.revision`.
-
 
   ### Automatyczne uzgadnianie {#private-git-automated-reconciliation}
 
-
   Automatyczne uzgadnianie mogło zostać usunięte lub wyłączone; selfHeal musi być true w obu etapach, a prune jest dodatkowo wymagane w etapie wydania.  `kubectl get application board -o json | jq .spec.syncPolicy.automated`.
-
 
   ### Zdrowie po publikacji {#private-git-release-health}
 
-
   Aplikacja może być Synced mimo braku startu prywatnego image; sprawdź health conditions i zdarzenia Pod. Healthy wymagane jest w etapie wydania, nie przy początkowej naprawie ścieżki.  `kubectl get application board -o json | jq .status.health; kubectl get pods`.
-
 
   ### Początkowe wymagania pull {#private-git-initial-pull-contract}
 
-
   Always może brakować w nazwanym kontenerze lub bieżących należących Pod, albo skuteczne odwołania pull różnią się od jedynego registry-pull; błędy API i struktury też dają secrets. Etap wymaga aktywnych Pod, jeszcze bez zatwierdzonego image wydania ani gotowości.  `kubectl get deployment board -o json | jq .spec.template.spec; kubectl get pods -o json`.
-
 
   ### Publikacja nowego potomnego commita {#private-git-published-descendant}
 
-
   Wydanie może pozostać lokalne, fetch zawieść, release-commit wskazywać inny remote head lub historia zostać zastąpiona. Opublikuj nowego potomka baseline do origin/main i zapisz go w release-commit; ponowna publikacja baseline nie wystarcza.  `git -C repository fetch origin main; git -C repository log --oneline -3 origin/main; cat release-commit`.
-
 
   ### Kontrola opublikowanego manifestu {#private-git-published-manifest}
 
-
   Opublikowany manifests/board.yaml może zachować mutable retired image, pominąć Always lub używać innych odwołań pull. Image nazwanego kontenera musi być dokładnie równy zamrożonemu wydaniu; pusty wykaz template może dziedziczyć registry-pull z żywego ServiceAccount. Błędy fetch, parsowania i API też dają git_image.  `git -C repository show origin/main:manifests/board.yaml; jq .image /run/dq/facts/0/private-release.json`.
-
 
   ### Porównanie żywego template {#private-git-live-template}
 
-
   Poprawiony plik Git mógł jeszcze nie trafić do żywego nazwanego kontenera; porównaj dokładny zamrożony image i Always. Błędy API, brak kontenera i wadliwa struktura też dają live_image.  `kubectl get deployment board -o json | jq .spec.template.spec.containers`.
-
 
   ### Obserwacja gotowego prywatnego image {#private-git-ready-private-image}
 
-
   Rollout może być blokowany przez pull lub readiness, albo bieżący należący Pod jeszcze nie uruchamia dokładnego image z digest w stanie ready/running. Sam template nie wystarcza; błędy API i zamrożonych danych też dają image_id.  `kubectl rollout status deployment/board --timeout=3s; kubectl get pods -o json | jq .items[].status.containerStatuses`.
-
 
   ### Obserwacja digest z uwierzytelnieniem {#private-git-authenticated-digest}
 
-
   Pole zamrożonego image może brakować albo żądanie registry zawieść przez endpoint, credentials, CA lub dostępność. Kontrola żąda zamrożonego digest przez authenticated TLS z roboczymi platform.env i registry-ca.crt; nie porównuje hash endpoint ani credentials z pierwotną authority.  `jq .image /run/dq/facts/0/private-release.json; test -r registry-ca.crt`.
-
 
   ### Odpowiedź Service {#private-git-service-response}
 
-
   Proces może zwracać starą odpowiedź lub routing Service nie działać; rzeczywiste żądanie na port 8080 po rollout ma zwrócić north-80.  `kubectl exec deployment/board -c worker -- wget -qO- -T 3 http://board:8080`.
-
 
   ### initial: start obserwacji {#private-git-initial-observer-startup}
 
-
   Obserwacja initial może zakończyć się przy odczycie platform.env lub ładowaniu Python helpers przed szczegółowym wynikiem; sprawdź dane i dostępność dq_check. Nazwane błędy image, policy, pull lub API zachowują własne markery.  `test -r platform.env; bash -n platform.env; python3 -I -c "import dq_check"`.
-
 
   ### Git: start obserwacji {#private-git-git-observer-startup}
 
-
   Obserwacja Git może zakończyć się przy odczycie platform.env lub ładowaniu Python helpers przed szczegółowym wynikiem; sprawdź dane i dostępność dq_check. Nazwane błędy image, policy, pull lub API zachowują własne markery.  `test -r platform.env; bash -n platform.env; python3 -I -c "import dq_check"`.
-
 
   ### live: start obserwacji {#private-git-live-observer-startup}
 
-
   Obserwacja live może zakończyć się przy odczycie platform.env lub ładowaniu Python helpers przed szczegółowym wynikiem; sprawdź dane i dostępność dq_check. Nazwane błędy image, policy, pull lub API zachowują własne markery.  `test -r platform.env; bash -n platform.env; python3 -I -c "import dq_check"`.
-
 
   ### ready: start obserwacji {#private-git-ready-observer-startup}
 
-
   Obserwacja ready może zakończyć się przy odczycie platform.env lub ładowaniu Python helpers przed szczegółowym wynikiem; sprawdź dane i dostępność dq_check. Nazwane błędy image, policy, pull lub API zachowują własne markery.  `test -r platform.env; bash -n platform.env; python3 -I -c "import dq_check"`.
 
-
+  ## Sprawdzenia pochodzenia obrazu i adopcji
 
   ### Porównanie opublikowanego release head {#image-source-record-published-release-head}
 
-
   release-commit może nadal wskazywać poprzedni deployment po publikacji rekordu albo platform input lub private Git fetch zawodzi; porównaj pobrany origin/main z bieżącym potwierdzeniem wydania stacji.  `git -C repository fetch origin main; git -C repository rev-parse origin/main; cat release-commit`.
-
 
   ### Zachowanie prywatnego źródła Git {#image-source-record-retained-git-source}
 
-
   Aplikacja mogła zostać skierowana do innego repozytorium, gałęzi lub katalogu albo odczyt wejść/API zawodzi; zachowaj dostarczony Git URL, gałąź main i względną ścieżkę do manifests bez przejścia do rodzica.  `test -r platform.env; kubectl get application board -o json | jq .spec.source`.
-
 
   ### Bieżące uzgodnione wydanie {#image-source-record-current-reconciled-release}
 
-
   Aplikacja może nadal zgłaszać starszą revision, być niezdrowa lub mieć wyłączone self-healing/pruning; czekaj na Synced i Healthy dla release-commit z obiema flagami true. Same statusy nie dowodzą odświeżenia już zamontowanego pliku metadata.  `cat release-commit; kubectl get application board -o json | jq "{automation:.spec.syncPolicy.automated,status:.status}"`.
-
 
   ### Oczekiwanie na rollout workload {#image-source-record-workload-readiness}
 
-
   Bieżący rollout może nadal się uzgadniać albo przygotowanie image i gotowość kontenera blokują go; sprawdź istniejące Pod i zdarzenia, zachowując dostarczony niezmienny image aplikacji.  `kubectl rollout status deployment/board --timeout=3s; kubectl get pods -o wide; kubectl describe deployment board`.
-
 
   ### Dostępność głównego endpoint {#image-source-record-main-endpoint}
 
-
   Główny Service może być niedostępny lub naprawa metadata zasłoniła pierwotną stronę image; zachowaj odpowiedź north-91 przy publikacji source record. Sama odpowiedź metadata nie spełnia osobnego warunku głównego endpoint.  `kubectl exec deployment/board -c worker -- wget -qO- -T 3 http://board:8080`.
-
 
   ### Rzeczywiste źródło image {#image-source-record-verified-source-observation}
 
-
   Raport może być nadal pusty lub używać deployment commit zamiast wcześniejszego rzeczywistego source commit image; porównaj zamrożony image, bajty registry manifest, revision metadata i Git history. Błędy wejść, registry, API lub późniejszego odczytu dostarczenia rekordu też dają fallback przed nazwanym porównaniem. Zamrożone potwierdzenie zawiera commitment znormalizowanego JSON z dokładnie image, commit i repo bez kopiowalnej odpowiedzi. Source commit różni się od release-commit, jest przodkiem origin/main i zawiera dostarczoną stronę. Rzeczywisty manifest body ma hash zgodny z image digest, revision label config wskazuje source commit. Żywy nazwany image odpowiada dokładnie raportowi, bieżący należący ready kontener uruchamia digest. Nieużywane credential helpers nie dodają kontroli Secret data ani pull policy. To obserwacje traceability, nie podpis ani dowód zaufanej kompilacji. `jq . provenance.json; git -C repository log --oneline -4 origin/main; kubectl get deployment board -o json | jq .spec.template.spec.containers[].image`.
-
 
   ### Publikacja i przyjęcie tego samego source record {#image-source-record-published-and-mounted-record}
 
-
   Opublikowany manifest lub żywy ConfigMap może zachować początkowy pusty rekord, albo istniejący Pod stary plik subPath po zmianie ConfigMap. Opublikuj zweryfikowany raport przez Git i odśwież odbiorcę do zgodności published, live i served JSON. Błąd traceability observer zatrzymuje wykonanie przed porównaniem delivery. Po weryfikacji dane Git manifest, żywego ConfigMap i HTTP JSON mają odpowiadać raportowi. Błędy odczytu przed porównaniem Python dzielą fallback traceability. Istniejący plik ma mount subPath: po publikacji rekordu i aktualizacji release-commit rozwiązanie odświeża aplikację i wymienia Pod przez rollout restart, aby przyjął nowy plik. `git -C repository show origin/main:manifests/provenance.yaml; kubectl get configmap build-record -o json | jq .data; kubectl exec deployment/board -c worker -- wget -qO- -T 3 http://board:8080/provenance.json`.
 
-
+  ## Sprawdzenia naprawy do przodu i odbiorców
 
   ### Odzyskanie bez usuwania historii {#forward-rollback-retained-faulty-history}
 
-
   Reset main do zdrowego commitu usuwa wymagane pochodzenie od faulty-commit, a stary release-commit może nadal wskazywać błędny lub wcześniejszy head. Cofnij zmianę nowym commitem, opublikuj dalsze odzyskiwanie i ustaw robocze potwierdzenie na pobrany origin/main. Błędy wejść, fetch i polecenia ancestry też dają marker. `git -C repository fetch origin main; git -C repository log --oneline -5 origin/main; cat release-commit; git -C repository merge-base --is-ancestor "$(cat /run/dq/facts/0/faulty-commit)" origin/main`.
-
 
   ### Zachowanie głównego źródła Git {#forward-rollback-retained-main-source}
 
-
   Przekierowanie Application board do innego repozytorium, gałęzi lub katalogu omija źródło odzyskiwania. Zachowaj dostarczony Git URL, cel main i względną ścieżkę do manifests bez przejścia do rodzica. Brak danych platformy, błąd API lub porównania JSON też daje marker. `test -r platform.env; kubectl get application board -o json | jq .spec.source`.
-
 
   ### Uzgodniona rewizja main {#forward-rollback-reconciled-main-revision}
 
-
   Producent może nadal uzgadniać błędną rewizję, być niezdrowy lub mieć wyłączone self-healing/pruning. Napraw definicję Git i poczekaj na Synced i Healthy dla bieżącego release-commit z obiema flagami true; to jeszcze nie dowodzi przyjęcia nowej publikacji przez osobno przypięte reader Applications. `cat release-commit; kubectl get application board -o json | jq "{automation:.spec.syncPolicy.automated,status:.status}"`.
-
 
   ### Rollout producenta {#forward-rollback-producer-rollout}
 
-
   Błędna readiness probe używa portu 8099, choć serwer słucha na 8080, więc rollout może stać mimo synchronizacji Git. Napraw definicję Git przez nowe commity i sprawdź rollout/events; błąd CLI lub trzysekundowy limit obserwacji też nie przejdzie. `kubectl rollout status deployment/board --timeout=3s; kubectl describe deployment board; git -C repository show origin/main:manifests/board.yaml`.
-
 
   ### Odpowiedź HTTP producenta {#forward-rollback-producer-http}
 
-
   Zsynchronizowane Application może nie mieć gotowego endpoint Service przez złą probe albo zwracać treść inną niż north-95. Sprawdź rzeczywisty endpoint board z jego worker po naprawie; timeout lub błąd exec/HTTP też narusza pierwotne porównanie. `kubectl exec deployment/board -c worker -- wget -qO- -T 3 http://board:8080`.
-
 
   ### Pierwotne Application i Deployment {#forward-rollback-original-application-identities}
 
-
   Usunięcie i odtworzenie board, reader-a lub reader-b zachowuje nazwę, lecz zmienia zamrożony UID Application albo Deployment. Napraw każdy oryginalny obiekt na miejscu; marker wskazuje producenta lub linię reader. To obserwacja bieżącej tożsamości, nie ciągłości historii. `kubectl get application,deployment -o json | jq ".items[] | {kind,name:.metadata.name,uid:.metadata.uid}"`.
-
 
   ### Historia odbiorców do przodu {#forward-rollback-forward-consumer-history}
 
-
   Pobrany head może nadal być wcześniejszym reader baseline lub producent wskazywać inne repozytorium. Zachowaj pochodzenie od baseline i opublikuj nowszy commit z zatwierdzonymi danymi reader. Błąd polecenia ancestry daje rollback_observation zamiast tego markera porównania. `git -C repository log --oneline -5 origin/main; kubectl get application board -o json | jq .spec.source.repoURL`.
-
 
   ### Bieżące przypięcia commit odbiorców {#forward-rollback-current-reader-commit-pins}
 
-
   Reader zaczynają przypięte do starego commitu, więc naprawa producenta nie przesuwa ich rewizji. Opublikuj zatwierdzone manifesty, przypnij każde pierwotne reader Application do bieżącego pełnego Git commit, zachowaj ścieżkę, project i destination i poczekaj na Synced i Healthy tej rewizji; samo main nie spełnia porównania immutable pin. `git -C repository rev-parse origin/main; kubectl get application reader-a reader-b -o json | jq ".items[] | {name:.metadata.name,source:.spec.source,project:.spec.project,destination:.spec.destination,status:.status}"`.
-
 
   ### Opublikowana projekcja odbiorców {#forward-rollback-published-reader-projection}
 
-
   Zdrowy reader może nadal uruchamiać pierwotny program ze starą publikacją. Zachowaj image, command i args reader w Git, żywym Deployment i każdym bieżącym należącym Pod; zakończ rollout i opublikuj zatwierdzony JSON przez dokładnie jedną zgodną projekcję ConfigMap w document root. Dane Git i żywego ConfigMap mają być równe jako pełne mapy, a publikacja zawierać zatwierdzone wartości. Równoważne bezpośrednie lub projected powiązania ConfigMap mogą przejść. `git -C repository ls-tree -r --name-only origin/main -- readers; kubectl get deployment reader-a reader-b -o yaml; kubectl get configmaps -o yaml`.
-
 
   ### Publikacja każdego odbiorcy {#forward-rollback-every-reader-publication}
 
-
   Git, żywy ConfigMap i zdrowy status nie dowodzą przyjęcia danych przez każdy reader Pod. Sprawdź każdy bieżący należący Pod przez localhost i Service: HTTP JSON musi zawierać zatwierdzone schema, generation i route. Stary plik mount może potrzebować czasu aktualizacji; nie zastępuj zachowanego programu reader sfabrykowaną odpowiedzią. `kubectl get pods -o wide; kubectl exec deployment/reader-a -c worker -- wget -qO- -T 2 http://reader-a:8080; kubectl exec deployment/reader-b -c worker -- wget -qO- -T 2 http://reader-b:8080`.
-
 
   ### Ograniczona obserwacja rollback {#forward-rollback-bounded-rollback-observation}
 
-
   Polecenie Git lub Kubernetes mogło przekroczyć pozostały czas albo wspólny budżet 14 sekund wygasł przed obserwacją obu linii reader. Sprawdź API/Git i zbieżność przed ponownym odpytywaniem; nazwany budżet dotyczy obserwatora i nie dowodzi błędu konkretnego predykatu. `git -C repository rev-parse origin/main; kubectl --request-timeout=2s get application,deployment,pods -o wide`.
-
 
   ### Czytelne dane rollback {#forward-rollback-readable-rollback-inputs}
 
-
   Obserwator może nie odczytać zamrożonego kontraktu, historii Git, dokumentów Kubernetes lub projected danych reader. Przechwycone błędy CLI, zły JSON/YAML, brak pól i zduplikowane tożsamości zasobów dają marker; błąd polecenia ancestry baseline też trafia tutaj. Sprawdź rzeczywiste dane przed zmianą obiektów na podstawie niedostępnej obserwacji. `test -r /run/dq/facts/0/rollback-contract.json; git -C repository ls-tree -r --name-only origin/main -- readers; kubectl --request-timeout=2s get application,deployment -o yaml`.
-
 
   ### Zdrowy kontrakt i wczesny fallback {#forward-rollback-healthy-contract-and-early-fallback}
 
-
   Pierwotny health observer może odrzucić desired/live zasoby lub zabezpieczenia zmienione względem zdrowego Git baseline, złe liveness/startup probes, różnice zachowania desired/live, zablokowany rollout albo brak north-95. Daje ten fallback bez dokładniejszych markerów. Późniejszy nienazwany błąd startu, platform input lub struktury dokumentu też trafia tutaj; nazwane błędy rollback go tłumią. Zachowaj zasoby i bezpieczeństwo baseline, naprawiając readiness przez Git. `git -C repository show "$(cat /run/dq/facts/0/healthy-commit):manifests/board.yaml"; git -C repository show origin/main:manifests/board.yaml; kubectl get deployment board -o yaml`.
 
+  ## Sprawdzenia zarchiwizowanego wydania i wznowionego wykonania
 
   ### Niezmienione bajty archiwum {#archived-release-untouched-archive-bytes}
 
-
   Dostarczony recovery-image.tar może zniknąć lub zmienić się po odzyskiwaniu albo zamrożona suma jest nieczytelna. Zachowaj archiwum i porównaj SHA-256 surowych bajtów z potwierdzeniem. Podobny nowy image lub zmiana roboczego checksum nie potwierdza pierwotnych bajtów. `sha256sum recovery-image.tar; cat /run/dq/facts/0/archive.sha256`.
-
 
   ### Dokładne bajty registry i chroniony artefakt {#archived-release-exact-registry-bytes-and-protected-artifact}
 
-
   Setup usuwa użyteczne lokalne aliasy wydania i manifest registry; archiwum ma przywrócić dokładnie to wydanie, nie nowy build. Sprawdź zaufany TLS, dostarczone uwierzytelnienie, immutable manifest digest, identyczne bajty tagu 1 i digest/rozmiar każdego config/layer. Niezależny protected artefakt i jego blobs też muszą przetrwać. Każdy błąd polecenia lub porównania tej fazy registry daje ten sam marker. `sha256sum recovery-image.tar; test -r /run/dq/facts/0/registry-ca.crt; docker image ls --digests; jq "{protected_image,protected_tag}" /run/dq/facts/0/recovery-baseline.json`.
-
 
   ### Pierwotni wstrzymani odbiorcy {#archived-release-original-suspended-consumers}
 
-
   Odtworzenie kontrolerów, Service lub definicji batch zachowuje nazwy, lecz zmienia UID. Napraw pierwotne obiekty i pozostaw CronJob wstrzymany; ręczne uruchomienie odzyskiwania nie wymaga włączania harmonogramu. Brak lub złe dokumenty baseline/obiektu przed fazą source też dają marker tożsamości. `kubectl get deployment,service,cronjob,application -o json | jq ".items[] | {kind,name:.metadata.name,uid:.metadata.uid,suspend:.spec.suspend}"`.
-
 
   ### Opublikowane niezmienne źródło {#archived-release-published-immutable-source}
 
-
   Odtworzenie registry samo nie aktualizuje Git ani odbiorcy. Opublikuj digest archiwalnego image w istniejącym web Deployment, zachowaj source Application, project station i destination, poczekaj na synchronizację bieżącego Git head przy automatycznych self-healing/pruning. Image żywego worker ma dokładnie odpowiadać zadeklarowanej referencji digest-pinned; sam zmienny tag nie przejdzie. `git -C repository show origin/main:manifests/web.yaml; kubectl get application release -o json | jq "{spec,status:.status.sync}"; kubectl get deployment archive-web -o yaml`.
-
 
   ### Rzeczywiste przyjęcie web {#archived-release-real-web-adoption}
 
-
   Web Deployment może wskazywać odzyskany image, gdy rollout używa starych lub niegotowych Pod. Zachowaj dodatnie całkowite replicas, bieżącą observed generation i dokładnie gotowe aktualne należące Pod z tym image; rzeczywisty HTTP archive-web ma zwracać pierwotne archive-97. Błędy API, exec lub HTTP w fazie web dają ten sam marker. `kubectl rollout status deployment/archive-web --timeout=3s; kubectl get pods -o wide; kubectl exec deployment/archive-web -c worker -- wget -qO- -T 3 http://archive-web:8080`.
-
 
   ### Rzeczywiste zakończone uruchomienie ręczne {#archived-release-real-completed-manual-execution}
 
-
   Naprawa szablonu wstrzymanego CronJob nie naprawia poprzedniego Job ani nie tworzy sukcesu. Zachowaj wyłączony harmonogram i utwórz jeden nowy udany Job z naprawionego szablonu archiwalnego image. Pełny Pod spec ma odpowiadać szablonowi, rzeczywisty należący worker Pod zakończyć się kodem 0, runtime image digest być archiwalny, logi checked-97; dozwolony jest dokładnie jeden nowy ukończony Job, stare błędy mogą zostać. `kubectl get cronjob archive-scan -o yaml; kubectl get jobs,pods -o wide`.
-
 
   ### Obserwacja bez edycji statusu wykonania {#archived-release-observe-without-status-forgery}
 
-
   Nadanie graczowi prawa zmiany status Pod lub Job umożliwia fałszywy dowód wykonania. Zachowaj odmowę obu kontroli status patch i obserwuj rzeczywiste zakończenie kontenera, image identity i logi. Błąd odczytu autoryzacji lub wynik inny niż no również nie przejdzie. `kubectl auth can-i patch pods --subresource=status; kubectl auth can-i patch jobs --subresource=status`.
-
 
   ### Nienazwany błąd danych odbiorców {#archived-release-unlabelled-consumer-input}
 
-
   Po fazie registry może zawieść Git fetch, odczyt opublikowanego web manifest, zbiorczy zrzut Kubernetes lub start Python/helper przed nazwanym porównaniem. Sprawdź rzeczywiste odczyty i workspace. Błędy registry mają recovery_registry, przechwycone identity/source/web/batch zachowują markery; fallback pojawia się tylko bez nich. `git -C repository fetch origin main; git -C repository show origin/main:manifests/web.yaml; kubectl get deployment,service,cronjob,job,application,pods,replicasets -o json >/dev/null`.
 
-
+  ## Sprawdzenia odzyskiwania poświadczeń i usługi
 
   ### Bieżący head prywatnego Git {#credential-incident-current-private-git-head}
 
-
   Roboczy release-commit może być stary albo platform input/private Git fetch zawodzi. Porównaj pobrany origin/main z bieżącym potwierdzeniem; sama rotacja credential nie dowodzi użycia opublikowanej rewizji przez aplikację.
 
-
   ```bash
-
   git -C repository fetch origin main; git -C repository rev-parse origin/main; cat release-commit
-
   ```
-
 
   ### Zachowane prywatne źródło {#credential-incident-retained-private-source}
 
-
   Przekierowanie Application do innego repozytorium, gałęzi lub katalogu omija dostarczone źródło. Zachowaj Git URL, main i względną ścieżkę do manifests bez przejścia do rodzica; błędy platform/API/JSON też naruszają porównanie źródła.
 
-
   ```bash
-
   test -r platform.env; kubectl get application board -o json | jq .spec.source
-
   ```
-
 
   ### Uzgodniona rewizja naprawy {#credential-incident-reconciled-incident-revision}
 
-
   Application może być niezdrowe przez brak image-pull lub source Secret albo mieć inną rewizję i automation. Po odtworzeniu credential i publikacji Secret poczekaj na Synced i Healthy dla release-commit z self-healing i pruning true.
 
-
   ```bash
-
   cat release-commit; kubectl get application board -o json | jq "{automation:.spec.syncPolicy.automated,status:.status}"
-
   ```
-
 
   ### Rzeczywista odpowiedź usługi {#credential-incident-actual-incident-service}
 
-
   Gotowa deklaracja lub udane credential API nie dowodzi odpowiedzi board Service north-99. Pobranie image, przyjęcie source Secret lub brak ready endpoints blokuje żądanie; timeout exec/HTTP i inna treść też narusza porównanie.
 
-
   ```bash
-
   kubectl exec deployment/board -c worker -- wget -qO- -T 3 http://board:8080
-
   ```
-
 
   ### Rzeczywiste przyjęcie prywatnego image {#credential-incident-actual-private-image-adoption}
 
-
   Worker może nie używać zamrożonego image z Always albo brak aktualnego należącego ready Pod z tym image, Always i niepustym zbiorem imagePullSecrets names. Odtwórz brakujący registry Secret i poczekaj na rollout. Observer bada przyjęcie image i nazwy imagePullSecrets; nieużywane credential helpers nie dodają porównania zawartości Secret. Błędy danych, rollout, API, JSON i startu dzielą fallback.
 
-
   ```bash
-
   kubectl rollout status deployment/board --timeout=3s; kubectl get deployment board -o yaml; kubectl get pods -o wide
-
   ```
 
+  ## Łączne sprawdzenia prywatnego wydania
 
   ### Repozytorium Application {#q100-application-repository}
 
-
   Application może wskazywać inne repozytorium Git. Porównaj URL źródła z GIT_URL z dostarczonego środowiska.
 
-
   ```bash
-
-  kubectl get application board -o jsonpath=''{.spec.source.repoURL}''
-
+  kubectl get application board -o jsonpath='{.spec.source.repoURL}'
   ```
-
 
   ### Katalog źródłowy Application {#q100-application-directory}
 
-
   Źródło może nadal wskazywać wycofany katalog. Użyj ścieżki względnej prowadzącej do manifests, bez przechodzenia przez katalog nadrzędny.
 
-
   ```bash
-
-  kubectl get application board -o jsonpath=''{.spec.source.path}''
-
+  kubectl get application board -o jsonpath='{.spec.source.path}'
   ```
-
 
   ### Gałąź Application {#q100-application-branch}
 
-
   Application może śledzić inną gałąź lub rewizję. Sprawdź, czy targetRevision działającego obiektu to main.
 
-
   ```bash
-
-  kubectl get application board -o jsonpath=''{.spec.source.targetRevision}''
-
+  kubectl get application board -o jsonpath='{.spec.source.targetRevision}'
   ```
-
 
   ### Automatyczna korekta rozbieżności {#q100-application-self-heal}
 
-
   Samonaprawa może być wyłączona lub pominięta. Sprawdź, czy aktywna polityka ustawia selfHeal na wartość logiczną true.
 
-
   ```bash
-
-  kubectl get application board -o jsonpath=''{.spec.syncPolicy.automated.selfHeal}''
-
+  kubectl get application board -o jsonpath='{.spec.syncPolicy.automated.selfHeal}'
   ```
-
 
   ### Polityka usuwania zasobów {#q100-application-pruning}
 
-
   Automatyczne usuwanie może być wyłączone. Sprawdź, czy aktywna polityka ustawia prune na wartość logiczną true.
 
-
   ```bash
-
-  kubectl get application board -o jsonpath=''{.spec.syncPolicy.automated.prune}''
-
+  kubectl get application board -o jsonpath='{.spec.syncPolicy.automated.prune}'
   ```
-
 
   ### Stan synchronizacji Application {#q100-application-sync}
 
-
   Kontroler może nadal widzieć stare źródło lub niezastosowaną rewizję. Sprawdź stan synchronizacji po uzgodnieniu.
 
-
   ```bash
-
-  kubectl get application board -o json | jq ''.status.sync''
-
+  kubectl get application board -o json | jq '.status.sync'
   ```
-
 
   ### Zapis rewizji bazowej {#q100-baseline-receipt}
 
-
   Zamrożony baseline-commit może być pusty lub nieczytelny. Sprawdź wskazanie rewizji bazowej przed porównaniem ze stanem.
 
-
   ```bash
-
   test -s /run/dq/facts/0/baseline-commit
-
   ```
-
 
   ### Obserwowana rewizja bazowa {#q100-application-baseline}
 
-
   W pierwszej fazie Application może wskazywać inny commit mimo prawidłowego źródła. Po uzgodnieniu porównaj sync.revision z baseline-commit.
 
-
   ```bash
-
-  cat /run/dq/facts/0/baseline-commit; kubectl get application board -o jsonpath=''{.status.sync.revision}''
-
+  cat /run/dq/facts/0/baseline-commit; kubectl get application board -o jsonpath='{.status.sync.revision}'
   ```
-
 
   ### Pobranie z prywatnego Git {#q100-private-git-fetch}
 
-
   Prywatne repozytorium może być niedostępne lub Git może nie mieć dostępu. Pobierz origin main przed porównaniem rewizji.
 
-
   ```bash
-
   git -C repository fetch origin main
-
   ```
-
 
   ### Zapis bieżącego wydania {#q100-current-release-receipt}
 
-
   Roboczy release-commit może być pusty lub przestarzały. Porównaj go ze świeżym origin/main, nawet jeśli katalog roboczy wygląda na aktualny.
 
-
   ```bash
-
   git -C repository rev-parse origin/main; cat release-commit
-
   ```
-
 
   ### Stan zdrowia Application {#q100-application-health}
 
-
   W fazie wydania brak danych dostępu do rejestru lub nieopublikowany Secret trasy może blokować gotowość Application. Sprawdź bieżące pody i poczekaj na Healthy.
 
-
   ```bash
-
-  kubectl get application board -o jsonpath=''{.status.health.status}''; kubectl get pods -l app=board
-
+  kubectl get application board -o jsonpath='{.status.health.status}'; kubectl get pods -l app=board
   ```
-
 
   ### Obserwowana rewizja wydania {#q100-application-release}
 
-
   Kontroler mógł zsynchronizować poprzedni commit. Po odświeżeniu źródła porównaj sync.revision z roboczym release-commit.
 
-
   ```bash
-
-  cat release-commit; kubectl get application board -o jsonpath=''{.status.sync.revision}''
-
+  cat release-commit; kubectl get application board -o jsonpath='{.status.sync.revision}'
   ```
-
 
   ### Odpowiedź HTTP wydania {#q100-release-http}
 
-
   Service może zwracać starą wartość albo przekraczać limit czasu. Wykonaj żądanie z kontenera worker i porównaj odpowiedź z north-100.
 
-
   ```bash
-
   kubectl exec deployment/board -c worker -- wget -qO- -T 3 http://board:8080
-
   ```
-
 
   ### Ustalony obraz w klastrze {#q100-live-frozen-image}
 
-
   Worker w Deployment lub jego bieżącym Podzie może używać innego obrazu. Porównaj obrazy kontenerów worker z zamrożonym obrazem i sprawdź dostęp do obiektów oraz potwierdzenia.
 
-
   ```bash
-
   kubectl get deployments,replicasets,pods -l app=board -o wide
-
   ```
-
 
   ### Polityka pobierania obrazu {#q100-current-pull-policy}
 
-
   Worker może mieć inną politykę pobierania albo Deployment nie ma bieżących podów. Sprawdź Always dla kontenera worker w szablonie i w każdym bieżącym podzie wdrożenia.
 
-
   ```bash
-
-  kubectl get deployment board -o json | jq ''.spec.template.spec.containers[] | select(.name == "worker") | .imagePullPolicy''
-
+  kubectl get deployment board -o json | jq '.spec.template.spec.containers[] | select(.name == "worker") | .imagePullPolicy'
   ```
-
 
   ### Referencje do Secretu rejestru {#q100-current-registry-reference}
 
-
   Bieżący Pod może pomijać registry-pull lub wskazywać dodatkowy Secret. Po wdrożeniu sprawdź rzeczywiste referencje podów i zachowaj tylko registry-pull.
 
-
   ```bash
-
   kubectl get pods -l app=board -o custom-columns=NAME:.metadata.name,PULL:.spec.imagePullSecrets[*].name
-
   ```
-
 
   ### Referencja workera do Secretu {#q100-live-secret-reference}
 
-
   We wdrożonym kontenerze worker ROUTE_SECRET może brakować, występować wielokrotnie lub zawierać pole value. Sprawdź pojedynczy wpis z secretKeyRef do route-secret/value.
 
-
   ```bash
-
-  kubectl get deployment board -o json | jq ''.spec.template.spec.containers[] | select(.name == "worker") | [.env[] | select(.name == "ROUTE_SECRET") | {name, valueFrom, hasLiteral: has("value")}]''
-
+  kubectl get deployment board -o json | jq '.spec.template.spec.containers[] | select(.name == "worker") | [.env[] | select(.name == "ROUTE_SECRET") | {name, valueFrom, hasLiteral: has("value")}]'
   ```
-
 
   ### Gotowy worker z ustalonym digestem {#q100-ready-frozen-image}
 
-
   Mimo prawidłowego obrazu w specyfikacji może nie być bieżącego poda z gotowym kontenerem worker używającym ustalonego digestu. Po wdrożeniu sprawdź gotowość i imageID kontenera worker.
 
-
   ```bash
-
   kubectl get pods -l app=board -o custom-columns=NAME:.metadata.name,READY:.status.containerStatuses[*].ready,IMAGE_ID:.status.containerStatuses[*].imageID
-
   ```
-
 
   ### Ustalony obraz w Git {#q100-published-frozen-image}
 
-
   Manifest z main może nie zawierać kontenera worker w Deploymencie board lub wskazywać inny obraz. Sprawdź opublikowany kontener worker i potwierdzenie obrazu, także przy błędach Git lub YAML.
 
-
   ```bash
-
-  git -C repository show origin/main:manifests/board.yaml | grep -E ''^ *image:''
-
+  git -C repository show origin/main:manifests/board.yaml | grep -E '^ *image:'
   ```
-
 
   ### Opublikowana referencja do Secretu {#q100-published-secret-reference}
 
-
   Opublikowany wpis ROUTE_SECRET może zawierać pole value lub błędny klucz. Sprawdź pojedynczy wpis kontenera worker z secretKeyRef do route-secret/value.
 
-
   ```bash
-
-  git -C repository show origin/main:manifests/board.yaml | python3 -c ''import sys, yaml; d=yaml.safe_load(sys.stdin); print([(e.get("valueFrom"), "value" in e) for c in d["spec"]["template"]["spec"]["containers"] if c["name"] == "worker" for e in c.get("env", []) if e["name"] == "ROUTE_SECRET"])''
-
+  git -C repository show origin/main:manifests/board.yaml | python3 -c 'import sys, yaml; d=yaml.safe_load(sys.stdin); print([(e.get("valueFrom"), "value" in e) for c in d["spec"]["template"]["spec"]["containers"] if c["name"] == "worker" for e in c.get("env", []) if e["name"] == "ROUTE_SECRET"])'
   ```
-
 
   ### Dane do kontroli Application {#q100-application-probe-input}
 
-
   Kontrola Application może zakończyć się przed porównaniem pól, gdy katalog lub dane platformy są niedostępne. Sprawdź katalog, plik środowiska i dostęp do Application.
 
-
   ```bash
-
   pwd; test -r platform.env; kubectl get application board -o name
-
   ```
-
 
   ### Dane do kontroli Git {#q100-git-probe-input}
 
-
   Kontrola Git może przerwać działanie przed porównaniem rewizji lub manifestu. Sprawdź platform.env, katalog repozytorium i dostępność narzędzi.
 
-
   ```bash
-
   pwd; test -r platform.env; git -C repository status --short
-
   ```
-
 
   ### Dane do kontroli obciążenia {#q100-workload-probe-input}
 
-
   Kontrola może zakończyć się przed odczytem kontenera worker, gdy katalog jest niedostępny lub Python nie startuje. Sprawdź narzędzia i dostęp do Deployment board.
 
-
   ```bash
-
   pwd; command -v python3; kubectl get deployment board -o name
-
   ```
-
 
   ### Gotowość po wdrożeniu {#q100-rollout-readiness}
 
-
   Krótki czas oczekiwania może upłynąć przed sprawdzeniem imageID. Przed powtórką sprawdź wdrożenie oraz zdarzenia pobierania obrazu i gotowości.
 
-
   ```bash
-
   kubectl rollout status deployment/board --timeout=3s
-
   ```
-
 
   ### Dane do kontroli Service {#q100-service-probe-input}
 
-
   Kontrola HTTP może przerwać działanie przed żądaniem, gdy katalog lub dane platformy są niedostępne. Sprawdź katalog i dostęp do Service board.
 
-
   ```bash
-
   pwd; test -r platform.env; kubectl get service board -o name
-
   ```
 
-
+  ## Sprawdzenia nadrzędnej i podrzędnej Application
 
   ### Historia po commicie bazowym {#q122-parent-forward-git-history}
 
-
   Bieżący HEAD może nie pochodzić z podanej bazy albo zapis jest nieczytelny. Sprawdź historię commitów przed publikacją naprawy do przodu.
 
-
   ```bash
-
   git -C repository log --oneline --graph --decorate -12
-
   ```
-
 
   ### Commit naprawczy w lokalnym repozytorium {#q122-parent-repair-commit}
 
-
   Edycja katalogu roboczego może pozostawić HEAD na bazie. Porównaj obie rewizje i sprawdź, czy poprawka jest zapisana w commicie.
 
-
   ```bash
-
   git -C repository rev-parse HEAD; cat baseline-commit
-
   ```
-
 
   ### Opublikowana gałąź main {#q122-parent-published-main}
 
-
   Lokalny commit może nie być bieżącym remote main albo odczyt zdalny zawodzi. Porównaj HEAD z końcem gałęzi zwróconym przez origin.
 
-
   ```bash
-
   git -C repository rev-parse HEAD; git -C repository ls-remote origin refs/heads/main
-
   ```
-
 
   ### Rodzaj zasobu manifestu potomnego {#q122-parent-git-child-kind}
 
-
   Zatwierdzony obiekt podrzędny może nie istnieć, mieć błędny YAML lub inny kind. Sprawdź kind Application w apps/child.yaml z HEAD.
 
-
   ```bash
-
   git -C repository show HEAD:apps/child.yaml
-
   ```
-
 
   ### Nazwa manifestu potomnego {#q122-parent-git-child-name}
 
-
   Obiekt podrzędny w commicie może mieć inną nazwę lub być nieczytelny. Sprawdź apps/child.yaml z HEAD i zachowaj nazwę board.
 
-
   ```bash
-
   git -C repository show HEAD:apps/child.yaml
-
   ```
-
 
   ### Źródło w zatwierdzonym manifeście potomnym {#q122-parent-git-child-source}
 
-
   Obiekt podrzędny w Git może wskazywać starą, bezwzględną lub nadrzędną ścieżkę. Sprawdź, czy zapisana ścieżka względna prowadzi do manifests.
 
-
   ```bash
-
   git -C repository show HEAD:apps/child.yaml
-
   ```
-
 
   ### Projekt bieżącej potomnej Application {#q122-parent-live-child-project}
 
-
   Aktywny obiekt podrzędny może mieć inny AppProject lub nadal starszą specyfikację. Sprawdź, czy bieżący project to station.
 
-
   ```bash
-
-  kubectl get application board -o jsonpath=''{.spec.project}''
-
+  kubectl get application board -o jsonpath='{.spec.project}'
   ```
-
 
   ### Cel bieżącej potomnej Application {#q122-parent-live-child-destination}
 
-
   Aktywny obiekt podrzędny może kierować do innej przestrzeni. Porównaj przestrzeń docelową z przestrzenią stanowiska.
 
-
   ```bash
-
-  kubectl get application board -o jsonpath=''{.spec.destination.namespace}''; printf ''%s\n'' "$DQ_NAMESPACE"
-
+  kubectl get application board -o jsonpath='{.spec.destination.namespace}'; printf '%s\n' "$DQ_NAMESPACE"
   ```
-
 
   ### Źródło bieżącej potomnej Application {#q122-parent-live-child-source}
 
-
   Ścieżka w commicie może być poprawna, choć aktywne dziecko używa starego katalogu. Po uzgodnieniu parent sprawdź ścieżkę względną do manifests.
 
-
   ```bash
-
-  kubectl get application board -o jsonpath=''{.spec.source.path}''
-
+  kubectl get application board -o jsonpath='{.spec.source.path}'
   ```
-
 
   ### Śledzenie zasobu potomnego przez nadrzędny {#q122-parent-live-child-tracking}
 
-
   Ręcznie utworzony obiekt podrzędny może nie mieć adnotacji parent. Porównaj aktywny tracking ID z tożsamością parent w przestrzeni.
 
-
   ```bash
-
-  kubectl get application board -o json | jq ''.metadata.annotations["argocd.argoproj.io/tracking-id"]''
-
+  kubectl get application board -o json | jq '.metadata.annotations["argocd.argoproj.io/tracking-id"]'
   ```
-
 
   ### Stan synchronizacji obu Application {#q122-parent-and-child-sync-state}
 
-
   Wskazane Application może nadal być OutOfSync albo nie móc zastosować źródła. Sprawdź status parent lub board i błędy uzgodnienia.
 
-
   ```bash
-
-  kubectl get application parent board -o json | jq ''.items[] | {name: .metadata.name, sync: .status.sync.status}''
-
+  kubectl get application parent board -o json | jq '.items[] | {name: .metadata.name, sync: .status.sync.status}'
   ```
-
 
   ### Opublikowana rewizja obu Application {#q122-parent-and-child-published-revision}
 
-
   Application może zgłaszać synchronizację do wcześniejszego commitu. Porównaj rewizję wskazanego parent lub board z aktualnym opublikowanym HEAD.
 
-
   ```bash
-
-  git -C repository rev-parse HEAD; kubectl get application parent board -o json | jq ''.items[] | {name: .metadata.name, revision: .status.sync.revision}''
-
+  git -C repository rev-parse HEAD; kubectl get application parent board -o json | jq '.items[] | {name: .metadata.name, revision: .status.sync.revision}'
   ```
-
 
   ### Kondycja zsynchronizowanych Application {#q122-parent-child-application-health}
 
-
   Dziecko może być zsynchronizowane, choć obciążenie nadal nie jest gotowe. Sprawdź zdrowie board i jego pody po uzgodnieniu.
 
-
   ```bash
-
-  kubectl get application board -o jsonpath=''{.status.health.status}''; kubectl get pods -l app=board
-
+  kubectl get application board -o jsonpath='{.status.health.status}'; kubectl get pods -l app=board
   ```
-
 
   ### Zachowany UID nadrzędnej Application {#q122-retained-parent-application-uid}
 
-
   Odtworzenie nadrzędnego Application pod tą samą nazwą trwale zmienia UID. Porównaj bieżący UID parent z zamrożonym zapisem.
 
-
   ```bash
-
-  cat /run/dq/facts/0/parent-uid; kubectl get application parent -o jsonpath=''{.metadata.uid}''
-
+  cat /run/dq/facts/0/parent-uid; kubectl get application parent -o jsonpath='{.metadata.uid}'
   ```
-
 
   ### Zachowana ścieżka nadrzędnej Application {#q122-retained-parent-apps-path}
 
-
   Aktywny rodzic może kierować prosto do manifestów zamiast katalogu dzieci. Sprawdź, czy jego dokładna ścieżka to apps.
 
-
   ```bash
-
-  kubectl get application parent -o jsonpath=''{.spec.source.path}''
-
+  kubectl get application parent -o jsonpath='{.spec.source.path}'
   ```
-
 
   ### Gotowość obciążenia potomnego {#q122-parent-child-workload-ready}
 
-
   Deployment zarządzany przez dziecko może nie mieć gotowej repliki. Sprawdź zdarzenia i poczekaj na jedną gotową replikę board.
 
-
   ```bash
-
-  kubectl get deployment board -o jsonpath=''{.status.readyReplicas}''; kubectl get pods -l app=board
-
+  kubectl get deployment board -o jsonpath='{.status.readyReplicas}'; kubectl get pods -l app=board
   ```
-
 
   ### Rzeczywista odpowiedź usługi potomnej {#q122-parent-child-live-service}
 
-
   Application może mieć Healthy, choć board zwraca starą treść lub chwilowo nie odpowiada. Odpytaj aktywny Service i porównaj z north-122.
 
-
   ```bash
-
   kubectl exec deployment/board -c worker -- wget -qO- -T 3 http://board:8080
-
   ```
-
 
   ### Zatwierdzona publikacja zasobu potomnego {#q122-parent-child-approved-publication}
 
-
   W commicie lub aktywnym kontenerze worker może brakować montowania board-publication tylko do odczytu. Sprawdź montowanie, tracking dziecka i zatwierdzoną rewizję ConfigMap oraz aktywny endpoint HTTP.
 
-
   ```bash
-
   cat /run/dq/facts/0/approved-publication
-
   git -C repository show HEAD:manifests/board.yaml
-
-  kubectl get deployment board -o json | jq ''.spec.template.spec | {volumes, mounts: [.containers[] | select(.name=="worker") | .volumeMounts]}''
-
-  kubectl get configmap board-publication -o json | jq ''{revision: .data.revision, tracking: .metadata.annotations["argocd.argoproj.io/tracking-id"]}''
-
+  kubectl get deployment board -o json | jq '.spec.template.spec | {volumes, mounts: [.containers[] | select(.name=="worker") | .volumeMounts]}'
+  kubectl get configmap board-publication -o json | jq '{revision: .data.revision, tracking: .metadata.annotations["argocd.argoproj.io/tracking-id"]}'
   kubectl exec deployment/board -c worker -- wget -qO- -T 3 http://board:8080/publication/revision
-
   ```
-
 
   ### Dane kontroli zasobu potomnego {#q122-parent-child-observer-input}
 
-
   Kontrola dziecka może zakończyć się bez wskazania warunku, gdy narzędzia, repozytorium lub dane zawodzą. Sprawdź katalog Git i dostęp do API.
 
-
   ```bash
-
   command -v python3; git -C repository status --short; kubectl get application parent board -o name
-
   ```
-
 
   ### Dane kontroli publikacji {#q122-parent-publication-observer-input}
 
-
   Kontrola publikacji może przerwać działanie przed wskazaniem pola, gdy proces lub dane zawodzą. Sprawdź repozytorium, narzędzia i dostęp do board-publication oraz board.
 
-
   ```bash
-
   command -v python3; kubectl get configmap board-publication -o name; git -C repository status --short
-
   ```
 
+  ## Sprawdzenia ApplicationSet i odbiorcy
 
   ### Przestrzeń nazw zapisana w kontrakcie {#q123-appset-frozen-namespace}
 
-
   Zamrożony cel ApplicationSet może nie mieć czytelnej przestrzeni nazw. Sprawdź podaną przestrzeń przed odczytem wygenerowanych Application.
 
-
   ```bash
-
   jq -er .namespace /run/dq/facts/0/appset-target.json
-
   ```
-
 
   ### Repozytorium zapisane w kontrakcie {#q123-appset-frozen-repository}
 
-
   Zapis celu może być nieczytelny lub nie zawierać URL repozytorium. Sprawdź repoURL przed porównaniem wygenerowanych źródeł.
 
-
   ```bash
-
   jq -er .repoURL /run/dq/facts/0/appset-target.json
-
   ```
-
 
   ### Potwierdzenie zatwierdzonego wydania {#q123-appset-approved-release-receipt}
 
-
   Zamrożony commit wydania może być nieczytelny lub pusty. Sprawdź zapis zatwierdzonej rewizji przed porównaniem stanu Application.
 
-
   ```bash
-
   test -s /run/dq/facts/0/release-commit
-
   ```
-
 
   ### UID bieżącego ApplicationSet {#q123-appset-live-uid}
 
-
   Bieżący ApplicationSet station może nie istnieć lub być nieczytelny. Odczytaj jego UID przed sprawdzeniem właścicieli.
 
-
   ```bash
-
-  ns=$(jq -er .namespace /run/dq/facts/0/appset-target.json); kubectl -n "$ns" get applicationset station -o json | jq ''.metadata.uid''
-
+  ns=$(jq -er .namespace /run/dq/facts/0/appset-target.json); kubectl -n "$ns" get applicationset station -o json | jq '.metadata.uid'
   ```
-
 
   ### Ścieżka źródła w szablonie {#q123-appset-template-directory}
 
-
   Szablon może wskazywać wycofany katalog lub stałą ścieżkę jednej stacji. Sprawdź dokładną ścieżkę stations/{{.station}}.
 
-
   ```bash
-
-  ns=$(jq -er .namespace /run/dq/facts/0/appset-target.json); kubectl -n "$ns" get applicationset station -o json | jq ''.spec.template.spec.source.path''
-
+  ns=$(jq -er .namespace /run/dq/facts/0/appset-target.json); kubectl -n "$ns" get applicationset station -o json | jq '.spec.template.spec.source.path'
   ```
-
 
   ### Ustawienie szablonów Go w ApplicationSet {#q123-appset-go-template-mode}
 
-
   Szablony Go mogą być wyłączone lub nieustawione, co blokuje rozwinięcie ścieżki. Sprawdź logiczne goTemplate: true.
 
-
   ```bash
-
-  ns=$(jq -er .namespace /run/dq/facts/0/appset-target.json); kubectl -n "$ns" get applicationset station -o json | jq ''.spec.goTemplate''
-
+  ns=$(jq -er .namespace /run/dq/facts/0/appset-target.json); kubectl -n "$ns" get applicationset station -o json | jq '.spec.goTemplate'
   ```
-
 
   ### Stacje na liście generatora {#q123-appset-list-station-elements}
 
-
   Pierwszy generator listy może pomijać stację lub zmieniać kolejność. Sprawdź wartości station i zachowaj north przed south.
 
-
   ```bash
-
-  ns=$(jq -er .namespace /run/dq/facts/0/appset-target.json); kubectl -n "$ns" get applicationset station -o json | jq ''.spec.generators[0].list.elements''
-
+  ns=$(jq -er .namespace /run/dq/facts/0/appset-target.json); kubectl -n "$ns" get applicationset station -o json | jq '.spec.generators[0].list.elements'
   ```
-
 
   ### Obie oczekiwane Applications {#q123-appset-expected-pair}
 
-
   Jedno z oczekiwanych Application może nie istnieć lub nie dać się odczytać. Potwierdź north i south w podanej przestrzeni.
 
-
   ```bash
-
-  ns=$(jq -er .namespace /run/dq/facts/0/appset-target.json); kubectl -n "$ns" get application north south -o json | jq ''.items[].metadata.name''
-
+  ns=$(jq -er .namespace /run/dq/facts/0/appset-target.json); kubectl -n "$ns" get application north south -o json | jq '.items[].metadata.name'
   ```
-
 
   ### Projekt wygenerowanych Applications {#q123-appset-generated-project}
 
-
   Wskazane Application może dziedziczyć inny AppProject. Sprawdź wygenerowaną specyfikację i projekt station w szablonie.
 
-
   ```bash
-
-  ns=$(jq -er .namespace /run/dq/facts/0/appset-target.json); kubectl -n "$ns" get application north south -o json | jq ''.items[] | {name: .metadata.name, project: .spec.project}''
-
+  ns=$(jq -er .namespace /run/dq/facts/0/appset-target.json); kubectl -n "$ns" get application north south -o json | jq '.items[] | {name: .metadata.name, project: .spec.project}'
   ```
-
 
   ### Repozytorium wygenerowanych Applications {#q123-appset-generated-repository}
 
-
   Wskazane Application może kierować do innego repozytorium lub źródłowy URL jest nieczytelny. Porównaj repoURL z zamrożonym appset-target.json.
 
-
   ```bash
-
-  ns=$(jq -er .namespace /run/dq/facts/0/appset-target.json); jq -er .repoURL /run/dq/facts/0/appset-target.json; kubectl -n "$ns" get application north south -o json | jq ''.items[] | {name: .metadata.name, repo: .spec.source.repoURL}''
-
+  ns=$(jq -er .namespace /run/dq/facts/0/appset-target.json); jq -er .repoURL /run/dq/facts/0/appset-target.json; kubectl -n "$ns" get application north south -o json | jq '.items[] | {name: .metadata.name, repo: .spec.source.repoURL}'
   ```
-
 
   ### Katalog źródłowy każdej stacji {#q123-appset-generated-station-directory}
 
-
   Wyrażenie szablonu mogło rozwinąć się do złego katalogu. Sprawdź dokładną ścieżkę, stations/north dla north lub stations/south dla south.
 
-
   ```bash
-
-  ns=$(jq -er .namespace /run/dq/facts/0/appset-target.json); kubectl -n "$ns" get application north south -o json | jq ''.items[] | {name: .metadata.name, path: .spec.source.path}''
-
+  ns=$(jq -er .namespace /run/dq/facts/0/appset-target.json); kubectl -n "$ns" get application north south -o json | jq '.items[] | {name: .metadata.name, path: .spec.source.path}'
   ```
-
 
   ### Docelowa przestrzeń nazw każdej stacji {#q123-appset-generated-bay-destination}
 
-
   Wygenerowane Application może wskazywać inną przestrzeń. Porównaj cel z podaną przestrzenią stanowiska.
 
-
   ```bash
-
-  ns=$(jq -er .namespace /run/dq/facts/0/appset-target.json); printf ''%s\n'' "$DQ_NAMESPACE"; kubectl -n "$ns" get application north south -o json | jq ''.items[] | {name: .metadata.name, namespace: .spec.destination.namespace}''
-
+  ns=$(jq -er .namespace /run/dq/facts/0/appset-target.json); printf '%s\n' "$DQ_NAMESPACE"; kubectl -n "$ns" get application north south -o json | jq '.items[] | {name: .metadata.name, namespace: .spec.destination.namespace}'
   ```
-
 
   ### Właściciel wygenerowanych Applications {#q123-appset-generated-owner-reference}
 
-
   Application o tej samej nazwie może nie mieć właściciela ApplicationSet lub wskazywać stary UID. Porównaj UID właściciela z bieżącym station.
 
-
   ```bash
-
-  ns=$(jq -er .namespace /run/dq/facts/0/appset-target.json); kubectl -n "$ns" get applicationset station -o json | jq ''.metadata.uid''; kubectl -n "$ns" get application north south -o json | jq ''.items[] | {name: .metadata.name, owners: .metadata.ownerReferences}''
-
+  ns=$(jq -er .namespace /run/dq/facts/0/appset-target.json); kubectl -n "$ns" get applicationset station -o json | jq '.metadata.uid'; kubectl -n "$ns" get application north south -o json | jq '.items[] | {name: .metadata.name, owners: .metadata.ownerReferences}'
   ```
-
 
   ### Synchronizacja wygenerowanych Applications {#q123-appset-generated-sync-state}
 
-
   Wskazane Application może nadal być OutOfSync z powodu źródła lub niezakończonego uzgodnienia. Sprawdź stan synchronizacji i błędy.
 
-
   ```bash
-
-  ns=$(jq -er .namespace /run/dq/facts/0/appset-target.json); kubectl -n "$ns" get application north south -o json | jq ''.items[] | {name: .metadata.name, sync: .status.sync.status}''
-
+  ns=$(jq -er .namespace /run/dq/facts/0/appset-target.json); kubectl -n "$ns" get application north south -o json | jq '.items[] | {name: .metadata.name, sync: .status.sync.status}'
   ```
-
 
   ### Rewizja wydania wygenerowanych Applications {#q123-appset-generated-release-revision}
 
-
   Application może być Synced ze starszym commitem lub gałęzią utrzymania. Porównaj wskazaną rewizję z zatwierdzonym release-commit.
 
-
   ```bash
-
-  ns=$(jq -er .namespace /run/dq/facts/0/appset-target.json); cat /run/dq/facts/0/release-commit; kubectl -n "$ns" get application north south -o json | jq ''.items[] | {name: .metadata.name, revision: .status.sync.revision}''
-
+  ns=$(jq -er .namespace /run/dq/facts/0/appset-target.json); cat /run/dq/facts/0/release-commit; kubectl -n "$ns" get application north south -o json | jq '.items[] | {name: .metadata.name, revision: .status.sync.revision}'
   ```
-
 
   ### Kondycja wygenerowanych Applications {#q123-appset-generated-application-health}
 
-
   Wskazane Application może mieć właściwą rewizję, choć obciążenie nie jest Healthy. Sprawdź status i wdrożenie.
 
-
   ```bash
-
-  ns=$(jq -er .namespace /run/dq/facts/0/appset-target.json); kubectl -n "$ns" get application north south -o json | jq ''.items[] | {name: .metadata.name, health: .status.health.status}''
-
+  ns=$(jq -er .namespace /run/dq/facts/0/appset-target.json); kubectl -n "$ns" get application north south -o json | jq '.items[] | {name: .metadata.name, health: .status.health.status}'
   ```
-
 
   ### Gotowe repliki każdej stacji {#q123-appset-station-ready-replicas}
 
-
   Jedna stacja może nie mieć gotowej repliki lub nie istnieje jej Deployment. Sprawdź wdrożenie wskazanej stacji i poczekaj na jedną gotową replikę.
 
-
   ```bash
-
   kubectl get deployment north south -o custom-columns=NAME:.metadata.name,READY:.status.readyReplicas
-
   ```
-
 
   ### Rzeczywista odpowiedź HTTP każdej stacji {#q123-appset-station-live-http}
 
-
   Wskazana stacja może zwracać starszą treść lub nie mieć osiągalnego endpointu. Odpytaj obie i porównaj north z north-123 oraz south z south-123.
 
-
   ```bash
-
   for station in north south; do kubectl exec "deployment/$station" -- wget -qO- -T 3 "http://$station:8080"; done
-
   ```
-
 
   ### Zatwierdzona referencja wydania i main {#q123-appset-frozen-release-source}
 
-
   Szablon lub wygenerowane Application może nadal śledzić main albo zdalne refs się zmieniły. Porównaj zatwierdzoną gałąź wydania i niezmieniony main ze zdalnym repozytorium. Sprawdź targetRevision szablonu i obu Application.
 
-
   ```bash
-
-  ns=$(jq -er .namespace /run/dq/facts/0/appset-target.json); ref=$(cat /run/dq/facts/0/release-ref); repo=$(jq -er .repoURL /run/dq/facts/0/appset-target.json); cat /run/dq/facts/0/release-commit /run/dq/facts/0/maintenance-commit; git -C repository ls-remote "$repo" refs/heads/main "refs/heads/$ref"; kubectl -n "$ns" get applicationset station -o json | jq ''.spec.template.spec.source.targetRevision''; kubectl -n "$ns" get application north south -o json | jq ''.items[] | {name: .metadata.name, revision: .spec.source.targetRevision}''
-
+  ns=$(jq -er .namespace /run/dq/facts/0/appset-target.json); ref=$(cat /run/dq/facts/0/release-ref); repo=$(jq -er .repoURL /run/dq/facts/0/appset-target.json); cat /run/dq/facts/0/release-commit /run/dq/facts/0/maintenance-commit; git -C repository ls-remote "$repo" refs/heads/main "refs/heads/$ref"; kubectl -n "$ns" get applicationset station -o json | jq '.spec.template.spec.source.targetRevision'; kubectl -n "$ns" get application north south -o json | jq '.items[] | {name: .metadata.name, revision: .spec.source.targetRevision}'
   ```
 
-  '
-source_hash: f8c4efc37f86ef464608175b0f1be850c8870a7cb19f89be25e6fd461743823b
+  ## W zadaniach
+
+  Zacznij od grupy odpowiadającej granicy, na której wystąpił błąd. Quest 100 sprawdza prywatne źródło, obraz, dostarczenie sekretu i odpowiedź bieżącej aplikacji. Quest 122 śledzi poprawkę do przodu przez nadrzędną Application, pierwotną podrzędną Application i bieżącą publikację, zachowując błędną historię. Quest 123 porównuje źródło i docelowy ref w ApplicationSet oraz w obu wygenerowanych Application, a następnie sprawdza odpowiedź każdego odbiorcy.
+source_hash: 5853b5b6e71245260c38c26714a6fbf297bd748b156cb36ff4fca5a3642fc184

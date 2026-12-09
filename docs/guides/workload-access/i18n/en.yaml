@@ -1,18 +1,16 @@
 heading: Workload identity and access
-text: |
+text: |-
   # Workload identity and access
 
-  Authentication and authorization fail at different boundaries. An unaccepted token recipient can produce HTTP 401; an authenticated identity without the required grant can receive HTTP 403. Inspect the acting ServiceAccount and actual bindings, not only a restricted Role. Compare only audience metadata with a credential accepted by the same API; issuer does not always equal accepted audience. Payload decoding does not verify a signature. Never print bearer values.
+  ## Separate admission from runtime permissions
 
-  Use only the disposable offline bay. A Pod security context controls process identity and privilege; Pod Security admission checks the requested specification before the Pod starts. Read ReplicaSet events, inspect the Deployment, and repair the supplied `board.yaml`: UID 1000, RuntimeDefault seccomp, no privilege escalation, dropped capabilities and a read-only root are distinct protections. A writable `emptyDir` at `/tmp` provides scratch space; inspect `/proc/mounts` and test writes rather than inferring the root mount from a failed command.
+  Pod Security admission checks the requested Pod spec before a container starts. A security context controls the process identity and privileges in an admitted Pod. Compare the ReplicaSet events with the UID, RuntimeDefault seccomp, privilege escalation and capabilities in `board.yaml`. With a read-only root and a writable `emptyDir` at `/tmp`, inspect `/proc/mounts` and test writes at both locations.
 
-  A ServiceAccount is a principal shared by every workload using it. Tightening its grant affects all those consumers; workload labels do not split authority. A RoleBinding attaches named permissions to a principal, while current Pod-bound credentials establish the caller. Trace namespace grants through both templates and current Pods, retain healthy control access and verify each intended read and cross-consumer denial. Changing a template does not rewrite an existing credential.
+  For runtime API access, identify the ServiceAccount in both the template and current Pod. A Role defines permissions; a RoleBinding grants them to a principal. Any Pod using that principal gets the same grant, regardless of labels. A template change does not replace a current Pod's projected credential.
 
-  The supplied CA and API endpoint allow a real HTTPS test. Keep credentials out of output, command arguments and files: read the projected token into a shell variable, pass the Authorization header to curl through standard input and unset it afterward. HTTP 200 for the route and 403 for each listed forbidden operation are observations for those exact requests, not proof of every effective permission. Do not disable TLS verification or print the token.
+  ## Observe admission, identity and API access
 
-  References: [security context](https://kubernetes.io/docs/tasks/configure-pod-container/security-context/), [ServiceAccounts](https://kubernetes.io/docs/concepts/security/service-accounts/), [RBAC](https://kubernetes.io/docs/reference/access-authn-authz/rbac/).
-
-  In quest 109, inspect admission events and the running identity:
+  From the disposable bay, compare the spec and ReplicaSet events with the live UID:
 
   ```sh
   cd ~/quest
@@ -21,7 +19,7 @@ text: |
   kubectl exec deployment/board -- id -u
   ```
 
-  In quest 114, this example checks the route with the reader token and private CA:
+  To test the reader over HTTPS, use the supplied endpoint and CA and keep the authorization header on standard input:
 
   ```sh
   cd ~/quest
@@ -34,7 +32,7 @@ text: |
   unset token
   ```
 
-  In quest 125, inspect the separate Role and RoleBinding, then use the controller token:
+  For workloads with distinct responsibilities, check each binding and test with the matching workload identity:
 
   ```sh
   cd ~/quest
@@ -48,7 +46,13 @@ text: |
   unset token
   ```
 
-  In quest 037, bind the reader ServiceAccount to a namespace Role that grants only `get` on the named ConfigMap `route` in the core API group. Test using the workload identity: reading `route` must be allowed, while reading `restricted` and listing Secrets must be denied. An administrator's own access does not establish the workload's permissions.
+  ## Interpret denials at the right boundary
+
+  An unacceptable token audience can produce HTTP 401. Compare audience metadata with a credential accepted by the same API. Decoding the payload does not verify its signature. An authenticated identity lacking a grant can receive 403. Check the actual RoleBinding, then test both the allowed read of `route` and the intended denials. Keep tokens out of output, command arguments and files.
+
+  Docs: [Security context](https://kubernetes.io/docs/tasks/configure-pod-container/security-context/) · [ServiceAccounts](https://kubernetes.io/docs/concepts/security/service-accounts/) · [RBAC](https://kubernetes.io/docs/reference/access-authn-authz/rbac/).
+
+  ## Scoped route-read checks
 
   ### Exact route-reader rules {#route-reader-rule}
 
@@ -62,6 +66,7 @@ text: |
 
   In quest 037, reading restricted and listing Secrets must remain unsuccessful for the same workload identity that can read route. RBAC grants add together: another RoleBinding or ClusterRoleBinding can broaden access even when route-reader is narrow. Inspect all bindings for that principal if a forbidden request succeeds. Each current check first locates the Pod and reads its credential; failure there is separate from unexpected access. Use the successful route read as the control, without inferring every effective permission from these two negative requests.
 
+  ## Pod admission and security-context checks
 
   ### Inputs to the security check {#q109-security-observer-input}
 
@@ -263,6 +268,7 @@ text: |
   kubectl exec deployment/board -c worker -- wget -qO- -T 3 http://board:8080
   ```
 
+  ## Projected credential and audience checks
 
   ### Automatic credential mounting {#q114-reader-disable-default-token}
 
@@ -336,6 +342,7 @@ text: |
   command -v python3; kubectl get deployment reader -o name; kubectl get serviceaccount reader -o name
   ```
 
+  ## Independent workload identity checks
 
   ### Named read permission on route {#q125-station-reader-role}
 
@@ -493,4 +500,8 @@ text: |
   ```bash
   test -s /run/dq/facts/0/api-ca.pem; test -s /run/dq/facts/0/api-endpoint; kubectl get deployments,pods
   ```
-source_hash: a371aef6dac29a2c44cde67a8febdf4643573ec8889e40bee31b5acca9fc5203
+
+  ## In the quests
+
+  Quest 037 grants `get` on ConfigMap `route` to the reader. Test allowed access and verify that reading `restricted` and listing Secrets are denied. Quest 109 checks the admitted security context and actual process and mount behavior. Quest 114 tests the projected reader credential against the expected audience. Quest 125 verifies separate controllers and consumers with their own grants and checks the negative requests.
+source_hash: 524926ba5719ae24e7c8603cdfa454af50055ba2b1fcc1bb7ac02b58ef9fd489

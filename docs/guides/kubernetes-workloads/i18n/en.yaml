@@ -1,32 +1,31 @@
 heading: Kubernetes workload recovery
-text: |
+text: |-
   # Kubernetes workload recovery
 
-  Use the disposable quest bay. A controller creates Pods from a template; changes and readiness take time. Inspect supplied inputs and live workload definitions before modifying objects, then wait and verify actual Pods and responses.
+  ## Follow the controller to the current Pod
 
-  ## Init containers and native sidecars
+  A controller creates Pods from a template. Start with the desired template, find the Pods it owns, and inspect what the current containers actually do. Use `kubectl get pods` and `kubectl describe pod` in the disposable bay to read states and events.
 
-  Ordinary init containers in `initContainers` run in order and must finish before normal application containers start. A native sidecar is an init container with `restartPolicy: Always`; it can continue running alongside the application. Its `startupProbe` can gate the next container. Containers can exchange files through a shared `emptyDir`, which lasts for the Pod lifetime. Use `kubectl get pods` and `kubectl describe pod` to inspect states and events; compare the probe, commands and volumes with `board.yaml`. A running process alone does not prove the application can read its input.
+  | Workload | What the controller needs | What to check in the running workload |
+  |---|---|---|
+  | Ordered initialization | Ordinary entries in `initContainers` must exit successfully in order. A native sidecar uses `restartPolicy: Always`; its `startupProbe` can gate the next container. | Compare the copy command in `prepare`, the probe and shared `emptyDir` mounts in `board.yaml`. Check the input inside the current Pod and then the Service response. |
+  | Deployment rollout | `Recreate` removes the old Pods before creating replacements. `RollingUpdate` uses `maxUnavailable` and `maxSurge` to bound replacement. | Compare revisions, ready replicas, probe results and a request through the Service. |
+  | DaemonSet placement | A `nodeSelector` narrows which nodes get a Pod. | Compare node labels against `relay.yaml`, then confirm Pod owner, node, readiness and actual response. Keep the non-root identity, seccomp and capabilities requirements. |
+  | CronJob scheduling | Suspension blocks future scheduling. The concurrency policy controls overlap. Existing Jobs keep their original specs after a template edit. | Inspect Jobs owned by the CronJob and Pods owned by those Jobs. Check elapsed deadlines, retry limits and worker exit separately. |
 
-  ## Deployment rollouts and rollback
+  ## Inspect revisions, rollout and placement
 
-  A Deployment manages replicas and rollout revisions of its Pod template. `Recreate` removes old Pods before replacements; `RollingUpdate` controls replacement using `maxUnavailable` and `maxSurge`. Inspect `kubectl rollout history deployment/board` and the supplied `healthy-revision` before a rollback with `kubectl rollout undo deployment/board --to-revision=N`, replacing N with the recorded revision. Wait with `kubectl rollout status deployment/board --timeout=90s`, then inspect readiness and the service response. Compare the live UID with `original-deployment-uid` to confirm that the rollback kept the original Deployment object. A ready count alone does not guarantee uninterrupted service.
+  Read `kubectl rollout history deployment/board` and compare it with `healthy-revision` before using `kubectl rollout undo deployment/board --to-revision=N` with the recorded revision. Wait with `kubectl rollout status deployment/board --timeout=90s`, check the response and compare the Deployment UID with `original-deployment-uid`.
 
-  ## DaemonSet placement
+  For placement, run `kubectl get nodes --show-labels`, then `kubectl rollout status daemonset/relay --timeout=90s` after adjusting the template. Use the existing node labels as evidence. Compare desired, ready and available counts with the expected node.
 
-  A DaemonSet creates a Pod on each eligible node. A `nodeSelector` narrows eligibility; inspect `kubectl get nodes --show-labels` and the supplied `relay.yaml`. Do not change node labels to manufacture a match. Wait with `kubectl rollout status daemonset/relay --timeout=90s`, then compare desired, ready and available counts and inspect the Pod owner and node. Check both the Pod and Service response. Pod security settings in the manifest, including non-root execution, seccomp and capabilities, remain relevant even when placement is correct.
+  ## Recognize where recovery stopped
 
-  References: [init and native sidecars](https://kubernetes.io/docs/concepts/workloads/pods/sidecar-containers/), [Deployments](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/), [DaemonSets](https://kubernetes.io/docs/concepts/workloads/controllers/daemonset/).
+  A running sidecar can still be waiting for input. Inspect its startup probe and both mounts before changing the Service. If replicas are ready and requests still fail, compare the readiness probe's HTTP path and port with the actual listener. If one Job completed, inspect its owner and the next scheduled execution before concluding that recurring scheduling works.
 
-  In quest 101, an ordinary init container must finish before later initialization; a native sidecar is a restartable init container and can keep running. Repair the `prepare` input path, preserve the watcher and ordered volumes, then inspect Pod status, the nonempty heartbeat and the board's response. Set `prepare` to copy `/input/route` to `/shared/route` and retain the watcher startup probe `test -s /shared/heartbeat`. The probe uses `periodSeconds: 1` and `failureThreshold: 10`; one nonterminating Pod must have successful prepare, a started running watcher and a ready regular container. Check `board:8080/route` returns `north-101`; the heartbeat check does not prove it used that same Pod.
+  Docs: [Native sidecars](https://kubernetes.io/docs/concepts/workloads/pods/sidecar-containers/) · [Deployments](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/) · [DaemonSets](https://kubernetes.io/docs/concepts/workloads/controllers/daemonset/).
 
-  In quest 102, use the recorded healthy revision to undo the broken Pod template. Deployment strategy is a separate field: configure the specified RollingUpdate limits, preserve the UID and two replicas, and verify readiness and response. In the next stage repair the readiness probe while retaining the new content. A zero unavailable budget alone does not guarantee zero downtime. Use numeric `maxUnavailable: 0` and `maxSurge: 1`; the expected responses are `north-102` then `north-102-v3`. The readiness HTTP port must be `8080`.
-
-  A CronJob schedules a Job template. Suspension affects future scheduling; concurrency policy controls overlapping Jobs of that controller. Existing Jobs retain their specifications when the template changes. Inspect actual controller-linked executions; a manually launched Job alone does not demonstrate recurring scheduling. Schedule, time zone, deadlines and history retention are separate settings.
-
-  A rolling strategy controls the number of replacements. The readiness probe determines which Pods can serve, so trace its HTTP path separately from the traffic Service.
-
-  A current Job and a controller template govern different executions. Retry counts, elapsed deadlines and container restart behavior constrain different failure paths. Construct future execution from the observed workload, then inspect policy and the Job/Pod ownership chain. A terminal condition without the intended worker failure is incomplete evidence. These are current observations, not a full execution history.
+  ## Initialization and native sidecar checks
 
   ### Copy to the shared volume {#q101-prepare-copy}
 
@@ -140,6 +139,8 @@ text: |
   command -v python3; kubectl get deployment board -o name
   ```
 
+  ## Deployment rollout checks
+
   ### Rolling update strategy {#q102-rolling-strategy}
 
   The Deployment may still use Recreate, which removes the existing Pods before replacement. Check that the live strategy is RollingUpdate.
@@ -227,6 +228,8 @@ text: |
   ```bash
   command -v python3; kubectl get service board -o name
   ```
+
+  ## DaemonSet placement and readiness checks
 
   ### Relay placement on the bay node {#q103-relay-bay-placement}
 
@@ -380,6 +383,8 @@ text: |
   kubectl exec daemonset/relay -- wget -qO- -T 3 http://relay:8080
   ```
 
+  ## CronJob scheduling and Job checks
+
   ### Suspended CronJob {#q104-cronjob-suspension}
 
   The scheduled job may still be suspended. Inspect route-audit and set suspend explicitly to false so the controller can start future runs.
@@ -483,4 +488,8 @@ text: |
   ```bash
   command -v python3; kubectl get cronjob route-audit -o name
   ```
-source_hash: 752dc6994863dc84e1562a0e3f1db595754e875c70de1b7a62182c5881e9d571
+
+  ## In the quests
+
+  Quest 101 checks that `prepare` copies from `/input/route` to `/shared/route`, the watcher startup gate `test -s /shared/heartbeat` with `periodSeconds: 1` and `failureThreshold: 10`, and the reply `north-101` at `board:8080/route`. Quest 102 preserves the Deployment UID and two replicas while restoring service with numeric `maxUnavailable: 0` and `maxSurge: 1`. Its second stage keeps `north-102-v3` and repairs the readiness port to `8080`; the first stage expects `north-102`. Quest 103 verifies the relay on the intended node. Quest 104 compares the scheduled Job template with actual controller-owned Jobs and Pods.
+source_hash: 21b52f545721effad2f343f131dd7be72b63732d101fb17cddbf954a31a5fffc
