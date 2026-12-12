@@ -49,16 +49,13 @@ fi
 [ $? -eq 0 ] || failed=1
 (
 set -e
-set +e
-(
-set -e
-test "$(kubectl exec deployment/reader -c worker -- cat /data/route.txt)" = north-45
-)
-code=$?
-set -e
-if [ "$code" -ne 0 ]; then
-  printf '%s\n' 'Storage objective could not be verified: ✗ [DQ:reader_content]' >&2
-  exit "$code"
+if ! observed=$(kubectl exec deployment/reader -c worker -- cat /data/route.txt); then
+  printf '%s\n' 'Observation unavailable (kubectl exec failed): ✗ [DQ:reader_content]' >&2
+  exit 1
+fi
+if ! test "$observed" = north-45; then
+  printf '%s\n' 'Unexpected value, expected north-45: ✗ [DQ:reader_content]' >&2
+  exit 1
 fi
 )
 [ $? -eq 0 ] || failed=1

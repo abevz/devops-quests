@@ -174,7 +174,10 @@ set -e
 set -euo pipefail
 cd ~/quest
 failed=0
-if ! test "$(timeout 4s kubectl exec --pod-running-timeout=2s deployment/client -c worker -- wget -qO- -T 3 http://shelf-0.shelf:8080 2>/dev/null)" = ledger-120; then
+if ! body=$(timeout 4s kubectl exec --pod-running-timeout=2s deployment/client -c worker -- wget -qO- -T 3 http://shelf-0.shelf:8080 2>/dev/null); then
+  printf '%s\n' 'Shelf HTTP response unavailable: ✗ [DQ:http]'
+  failed=1
+elif ! test "$body" = ledger-120; then
   printf '%s\n' 'deployment/client → shelf-0.shelf:8080 = ledger-120: ✗ [DQ:http]'
   failed=1
 fi

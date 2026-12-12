@@ -55,16 +55,13 @@ fi
 [ $? -eq 0 ] || failed=1
 (
 set -e
-set +e
-(
-set -e
-test "$(kubectl exec deployment/board -c worker -- wget -qO- http://127.0.0.1:8080)" = north-50
-)
-code=$?
-set -e
-if [ "$code" -ne 0 ]; then
-  printf '%s\n' 'Private Git delivery could not be verified: ✗ [DQ:delivery_http]' >&2
-  exit "$code"
+if ! observed=$(kubectl exec deployment/board -c worker -- wget -qO- http://127.0.0.1:8080); then
+  printf '%s\n' 'Observation unavailable (kubectl exec failed): ✗ [DQ:delivery_http]' >&2
+  exit 1
+fi
+if ! test "$observed" = north-50; then
+  printf '%s\n' 'Unexpected value, expected north-50: ✗ [DQ:delivery_http]' >&2
+  exit 1
 fi
 )
 [ $? -eq 0 ] || failed=1

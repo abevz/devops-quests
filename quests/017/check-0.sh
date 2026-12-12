@@ -39,7 +39,8 @@ fi
 set -e
 if bash -euo pipefail <<'DQ_PREDICATE'
 bad=$(kubectl get pods -l app=quarantine -o json | jq -er '[.items[]|select(.metadata.deletionTimestamp==null and .status.phase=="Running")]|if length==1 then .[0].metadata.name else error("expected one current Running quarantine Pod") end') || exit $?
-test "$(kubectl exec "$bad" -c worker -- printenv ROUTE)" = retired
+route=$(kubectl exec "$bad" -c worker -- printenv ROUTE) || { printf '%s\n' 'Quarantine worker ROUTE unavailable' >&2; exit 1; }
+test "$route" = retired
 DQ_PREDICATE
 then
   :

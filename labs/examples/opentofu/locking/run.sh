@@ -7,7 +7,7 @@ rm -f lock-ready
 tofu apply -auto-approve -replace=terraform_data.slow > first.log 2>&1 &
 pid=$!
 trap 'wait "$pid" || true' EXIT
-for try in $(seq 1 80); do test -f lock-ready && break; sleep .1; done
+for _ in {1..80}; do test -f lock-ready && break; sleep .1; done
 test -f lock-ready
 if tofu plan -lock-timeout=1s > competing.log 2>&1; then echo 'Expected state lock refusal'; exit 1; fi
 wait "$pid"

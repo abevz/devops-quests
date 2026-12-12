@@ -1,3 +1,4 @@
 #!/bin/bash
 set -euo pipefail
-kubectl delete namespace lab-probes --ignore-not-found --wait=true
+cd "$(dirname "$0")"
+python3 ../short.py cleanup

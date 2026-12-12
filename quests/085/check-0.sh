@@ -117,7 +117,11 @@ trap 'printf "%s\n" "Restore two ready replicas and the original HTTP response i
 kubectl get pdb relay -o json | jq -e '.status.currentHealthy>=2' >/dev/null
 kubectl get deployment relay companion -o json | jq -e 'all(.items[];.spec.replicas==2 and .status.readyReplicas==2 and .status.observedGeneration==.metadata.generation)' >/dev/null
 for pool in relay companion; do
- test "$(kubectl exec deployment/relay -- wget -qO- -T 3 "http://$pool:8080")" = "$pool-85"
+ body=$(kubectl exec deployment/relay -- wget -qO- -T 3 "http://$pool:8080") || {
+   printf '%s\n' "HTTP response from $pool unavailable: ✗ [DQ:maintenance_health]"
+   exit 1
+ }
+ test "$body" = "$pool-85"
 done
 trap - ERR
 ) >"$dq_probe_output" 2>/dev/null

@@ -10,10 +10,23 @@ git -C repository commit -m 'Allow protected maintenance'
 git -C repository push origin main
 kubectl annotate application maintenance argocd.argoproj.io/refresh=hard --overwrite
 kubectl patch pdb companion --type=merge -p '{"spec":{"selector":{"matchExpressions":null,"matchLabels":{"app":"companion"}}}}'
-for i in $(seq 1 90); do
- if kubectl get application maintenance -o json | jq -e --arg rev "$(git -C repository rev-parse HEAD)" '.status.sync.status=="Synced" and .status.sync.revision==$rev' >/dev/null && kubectl get pdb -o json | jq -e 'all(.items[];.status.currentHealthy==2 and .status.disruptionsAllowed==1)' >/dev/null; then break; fi
+budgets_ready() {
+ kubectl get pdb relay companion -o json | jq -e '
+   ([.items[].metadata.name] | sort) == ["companion", "relay"] and
+   all(.items[];
+     .metadata.generation != null and .status.observedGeneration == .metadata.generation and
+     .status.currentHealthy == 2 and .status.disruptionsAllowed == 1)
+ ' >/dev/null
+}
+revision=$(git -C repository rev-parse HEAD)
+for ((remaining=90; remaining>0; remaining--)); do
+ if kubectl get application maintenance -o json | jq -e --arg rev "$revision" '.status.sync.status=="Synced" and .status.sync.revision==$rev' >/dev/null && budgets_ready; then break; fi
  sleep 1
 done
+if (( remaining == 0 )); then
+ echo 'Timed out waiting for maintenance sync and both budgets' >&2
+ exit 1
+fi
 printf '[]\n' > evictions.json
 for pool in relay companion; do
  pod=$(kubectl get pods -l "app=$pool" -o jsonpath='{.items[0].metadata.name}')
@@ -25,7 +38,11 @@ for pool in relay companion; do
  kubectl wait --for=delete "pod/$pod" --timeout=60s
  kubectl rollout status "deployment/$pool" --timeout=90s
 done
-for i in $(seq 1 30); do
- if kubectl get pdb -o json | jq -e 'all(.items[];.status.currentHealthy==2 and .status.disruptionsAllowed==1)' >/dev/null; then break; fi
+for ((remaining=30; remaining>0; remaining--)); do
+ if budgets_ready; then break; fi
  sleep 1
 done
+if (( remaining == 0 )); then
+ echo 'Timed out waiting for both budgets to recover' >&2
+ exit 1
+fi

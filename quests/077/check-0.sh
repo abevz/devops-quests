@@ -85,16 +85,13 @@ fi
 [ $? -eq 0 ] || failed=1
 (
 set -e
-set +e
-(
-set -e
-test "$(kubectl exec deployment/client -- wget -qO- -T 3 http://board:8080)" = north-77
-)
-code=$?
-set -e
-if [ "$code" -ne 0 ]; then
-  printf '%s\n' 'The client Service response could not be verified: ✗ [DQ:pdb_http]' >&2
-  exit "$code"
+if ! observed=$(kubectl exec deployment/client -- wget -qO- -T 3 http://board:8080); then
+  printf '%s\n' 'Observation unavailable (kubectl exec failed): ✗ [DQ:pdb_http]' >&2
+  exit 1
+fi
+if ! test "$observed" = north-77; then
+  printf '%s\n' 'Unexpected value, expected north-77: ✗ [DQ:pdb_http]' >&2
+  exit 1
 fi
 )
 [ $? -eq 0 ] || failed=1

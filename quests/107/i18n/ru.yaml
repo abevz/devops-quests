@@ -14,14 +14,14 @@ brief: 'Частный HTTP ingress не выдаёт требуемый отв�
 
   - Из Deployment `client` частный URL контроллера с Host `station.internal` возвращает `north-107`.
 
-  - Из Deployment `client` запрос к этому контроллеру с Host `wrong.station.internal` завершается ошибкой.
+  - Из Deployment `client` контроллер отвечает на запрос с Host `wrong.station.internal` кодом HTTP 403, 404 или 421.
 
 
   Один лишь отказ запроса не доказывает его причину; проверка наблюдает текущую маршрутизацию, а не изменённые
   поля.
 
   '
-debrief: Проверки наблюдали правильный ответ и ошибку запроса с другим Host.
+debrief: Контроллер вернул ожидаемое тело ответа и отклонил запрос с посторонним Host на уровне HTTP.
 stages.0.brief: Требуемый Host должен получать нужный ответ через частный контроллер.
 hints.0.text: Backend Ingress ссылается на порт Service, а не произвольный порт контейнера.
 hints.1.text: |-
@@ -40,17 +40,23 @@ hints.2.text: |-
   Проверьте наблюдаемый результат:
 
   ```sh
-  url=$(jq -r .url /run/dq/facts/0/ingress-target.json)
-  kubectl exec deployment/client -- wget -qO- -T 3 --header='Host: station.internal' "$url"
-  kubectl exec deployment/client -- wget -qO- -T 3 --header='Host: wrong.station.internal' "$url"
+  (
+    set -o pipefail
+    url=$(jq -er '.url // empty' /run/dq/facts/0/ingress-target.json) && test -n "$url" || exit 1
+    kubectl exec deployment/client -- wget -qO- -T 3 --header='Host: station.internal' "$url" || exit 1
+    host=${url#http://}
+    host=${host%:8000}
+    printf 'GET / HTTP/1.1\r\nHost: wrong.station.internal\r\nConnection: close\r\n\r\n' |
+      timeout 4s kubectl exec -i deployment/client -- nc -w 3 "$host" 8000
+  )
   ```
 
-  Ожидаются north-107 для Host station.internal и неуспешный запрос для wrong.station.internal через тот же приватный контроллер.
+  Для station.internal ожидается north-107, для wrong.station.internal — HTTP 403, 404 или 421. Тайм-аут или ошибка DNS не подтверждают отказ контроллера.
 
   Поставленные ограничения и подробности: Ingress `board` использует предоставленный частный класс и направляет Host `station.internal`, путь `/` типа `Prefix`, на объявленный HTTP-порт Service `board`.
 phrases.0: Я отдельно проверил class, host, path и порт Service.
 phrases.1: Я проверил трафик через ingress-контроллер.
-phrases.2: Я наблюдал ошибку запроса с неверным Host.
+phrases.2: Я проверил код HTTP для постороннего Host.
 questions.0.points.0: 'Нет: ingress-контроллер должен согласовать выбранный class.'
 questions.0.points.1: Проверяйте готовность контроллера и реальную маршрутизацию запроса.
 questions.0.prompt: Обрабатывает ли само создание Ingress HTTP-трафик?
@@ -61,13 +67,13 @@ stages.0.objectives.0.text: Существующий приватный ingress 
   подпутей, к требуемому приложению через поставленный контроллер.
 stages.0.objectives.1.text: Из Deployment `client` частный URL контроллера с Host `station.internal` возвращает
   `north-107`.
-stages.0.objectives.2.text: Из Deployment `client` запрос к этому контроллеру с Host `wrong.station.internal`
-  завершается ошибкой.
+stages.0.objectives.2.text: Из Deployment `client` контроллер отвечает на запрос с Host `wrong.station.internal` кодом HTTP 403, 404 или 421.
 diagnostics.ingress_class: Ingress мог использовать класс другого контроллера, либо не читается выданный класс. Сравните ingressClassName с предоставленным приватным классом перед проверкой маршрутов. [Причина и проверка](guides#guide=kubernetes-10&section=q107-ingress-private-class)
 diagnostics.host: Правило хоста могло исчезнуть или содержать другое имя. Найдите station.internal в текущем Ingress перед проверкой путей. [Причина и проверка](guides#guide=kubernetes-10&section=q107-ingress-station-host)
 diagnostics.path: Хост может совпадать, даже если в его списке нет корневого пути. Проверьте путь / в правиле station.internal. [Причина и проверка](guides#guide=kubernetes-10&section=q107-ingress-root-path)
 diagnostics.path_type: Правило могло объявить / с Exact или другим типом пути. Для / под station.internal проверьте Prefix. [Причина и проверка](guides#guide=kubernetes-10&section=q107-ingress-prefix-matching)
 diagnostics.backend: Путь для station.internal мог остаться на 8099 или ссылаться на другой backend. Проверьте, что каждый путь ведёт к Service board на 8080 напрямую или через однозначное имя TCP-порта. [Причина и проверка](guides#guide=kubernetes-10&section=q107-ingress-board-service-port)
 diagnostics.http: Ingress мог быть настроен, пока контроллер ещё применяет изменения либо endpoint board недоступен. Отправьте подходящий заголовок Host на выданный URL и сравните ответ с north-107. [Причина и проверка](guides#guide=kubernetes-10&section=q107-ingress-live-request)
-diagnostics.wrong: Правило для всех хостов или backend по умолчанию может принимать неподходящий хост. Отправьте другой заголовок Host через тот же URL и проверьте, что запрос не проходит. [Причина и проверка](guides#guide=kubernetes-10&section=q107-ingress-unmatched-host)
+diagnostics.wrong: Правило для всех хостов или backend по умолчанию может обработать посторонний Host. Проверьте, что первый код HTTP от того же контроллера равен 403, 404 или 421. [Причина и проверка](guides#guide=kubernetes-10&section=q107-ingress-unmatched-host)
+diagnostics.host_probe: Ошибка exec, сбой DNS или тайм-аут могут помешать проверке. Проверьте URL и доступность контроллера из `client`, затем повторите оба запроса. [Причина и проверка](guides#guide=kubernetes-10&section=q107-ingress-live-request)
 diagnostics.probe_0_0: Проверка маршрута может остановиться до указания условия при ошибке процесса или входов. Проверьте Python и доступ к Ingress и Service. [Причина и проверка](guides#guide=kubernetes-10&section=q107-ingress-contract-observer-input)

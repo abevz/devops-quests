@@ -148,29 +148,29 @@ dq_group_failed=0
 set +e
 (
 set -e
-ssh -n -o BatchMode=yes -p 2222 root@app1-"${DQ_NAMESPACE#dq-}" 'test "$(cat /srv/site/reader.token)" = game-only-reader'
+ssh -n -o BatchMode=yes -p 2222 root@app1-"${DQ_NAMESPACE#dq-}" 'actual=$(cat /srv/site/reader.token) && test "$actual" = game-only-reader'
 )
 dq_condition_rc=$?
 if [ "$dq_condition_rc" -ne 0 ]; then
-printf '%s\n' 'Host app1 /srv/site/reader.token: content = game-only-reader : ✗ [DQ:token_1]'
+printf '%s\n' 'Host app1 /srv/site/reader.token: matches supplied credential : ✗ [DQ:token_1]'
 dq_group_failed=1
 fi
 (
 set -e
-ssh -n -o BatchMode=yes -p 2222 root@app2-"${DQ_NAMESPACE#dq-}" 'test "$(cat /srv/site/reader.token)" = game-only-reader'
+ssh -n -o BatchMode=yes -p 2222 root@app2-"${DQ_NAMESPACE#dq-}" 'actual=$(cat /srv/site/reader.token) && test "$actual" = game-only-reader'
 )
 dq_condition_rc=$?
 if [ "$dq_condition_rc" -ne 0 ]; then
-printf '%s\n' 'Host app2 /srv/site/reader.token: content = game-only-reader : ✗ [DQ:token_2]'
+printf '%s\n' 'Host app2 /srv/site/reader.token: matches supplied credential : ✗ [DQ:token_2]'
 dq_group_failed=1
 fi
 (
 set -e
-ssh -n -o BatchMode=yes -p 2222 root@app3-"${DQ_NAMESPACE#dq-}" 'test "$(cat /srv/site/reader.token)" = game-only-reader'
+ssh -n -o BatchMode=yes -p 2222 root@app3-"${DQ_NAMESPACE#dq-}" 'actual=$(cat /srv/site/reader.token) && test "$actual" = game-only-reader'
 )
 dq_condition_rc=$?
 if [ "$dq_condition_rc" -ne 0 ]; then
-printf '%s\n' 'Host app3 /srv/site/reader.token: content = game-only-reader : ✗ [DQ:token_3]'
+printf '%s\n' 'Host app3 /srv/site/reader.token: matches supplied credential : ✗ [DQ:token_3]'
 dq_group_failed=1
 fi
 set -e

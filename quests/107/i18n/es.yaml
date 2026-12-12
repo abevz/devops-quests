@@ -14,14 +14,14 @@ brief: 'El ingress HTTP privado no proporciona la respuesta del host previsto. M
 
   - Desde el Deployment `client`, la URL privada del controlador con Host `station.internal` devuelve `north-107`.
 
-  - Desde el Deployment `client`, una solicitud a ese controlador con Host `wrong.station.internal` falla.
+  - Desde el Deployment `client`, el controlador rechaza el Host `wrong.station.internal` con HTTP 403, 404 o 421.
 
 
   Una solicitud fallida por sí sola no demuestra el motivo; se observa el enrutamiento actual, no los campos
   cambiados.
 
   '
-debrief: Las comprobaciones observaron la respuesta correcta y un fallo de petición con otro Host.
+debrief: El controlador devolvió el contenido esperado y rechazó la petición con otro Host mediante una respuesta HTTP.
 stages.0.brief: El Host previsto debe recibir la respuesta requerida mediante el controlador privado.
 hints.0.text: Un backend Ingress hace referencia al puerto Service, no a un puerto de contenedor arbitrario.
 hints.1.text: |-
@@ -40,17 +40,23 @@ hints.2.text: |-
   Verifica el resultado observado:
 
   ```sh
-  url=$(jq -r .url /run/dq/facts/0/ingress-target.json)
-  kubectl exec deployment/client -- wget -qO- -T 3 --header='Host: station.internal' "$url"
-  kubectl exec deployment/client -- wget -qO- -T 3 --header='Host: wrong.station.internal' "$url"
+  (
+    set -o pipefail
+    url=$(jq -er '.url // empty' /run/dq/facts/0/ingress-target.json) && test -n "$url" || exit 1
+    kubectl exec deployment/client -- wget -qO- -T 3 --header='Host: station.internal' "$url" || exit 1
+    host=${url#http://}
+    host=${host%:8000}
+    printf 'GET / HTTP/1.1\r\nHost: wrong.station.internal\r\nConnection: close\r\n\r\n' |
+      timeout 4s kubectl exec -i deployment/client -- nc -w 3 "$host" 8000
+  )
   ```
 
-  Se esperan north-107 para Host station.internal y una petición fallida para wrong.station.internal mediante el mismo controlador privado.
+  Se espera north-107 para station.internal y HTTP 403, 404 o 421 para wrong.station.internal. Un tiempo de espera agotado o un error de DNS no demuestran el rechazo.
 
   Restricciones y detalles suministrados: El Ingress `board` usa la clase privada suministrada y enruta Host `station.internal`, ruta `/` de tipo `Prefix`, al puerto HTTP declarado del Service `board`.
 phrases.0: Verifiqué class, host, ruta y puerto Service de forma independiente.
 phrases.1: Verifiqué el tráfico a través del controlador de ingreso.
-phrases.2: Observé que falló la petición con Host incorrecto.
+phrases.2: Comprobé el código HTTP para el otro Host.
 questions.0.points.0: No; un controlador de ingreso debe conciliar el class seleccionado.
 questions.0.points.1: Verifique la preparación del controlador y el enrutamiento de solicitudes real.
 questions.0.prompt: ¿La creación de un Ingress por sí sola maneja el tráfico de HTTP?
@@ -61,13 +67,13 @@ stages.0.objectives.0.text: El ingress privado existente dirige Host `station.in
   a la aplicación prevista mediante el controlador suministrado.
 stages.0.objectives.1.text: Desde el Deployment `client`, la URL privada del controlador con Host `station.internal`
   devuelve `north-107`.
-stages.0.objectives.2.text: Desde el Deployment `client`, una solicitud a ese controlador con Host `wrong.station.internal`
-  falla.
+stages.0.objectives.2.text: Desde el Deployment `client`, el controlador rechaza el Host `wrong.station.internal` con HTTP 403, 404 o 421.
 diagnostics.ingress_class: Ingress puede usar la clase de otro controlador o no poder leer la clase suministrada. Compare ingressClassName con la clase privada antes de revisar las rutas. [Causa y comprobación](guides#guide=kubernetes-10&section=q107-ingress-private-class)
 diagnostics.host: La regla de host puede faltar o tener otro nombre. Busque station.internal en el Ingress activo antes de probar rutas. [Causa y comprobación](guides#guide=kubernetes-10&section=q107-ingress-station-host)
 diagnostics.path: El host puede coincidir aunque falte la ruta raíz. Compruebe / dentro de station.internal. [Causa y comprobación](guides#guide=kubernetes-10&section=q107-ingress-root-path)
 diagnostics.path_type: La regla puede declarar / con Exact u otro tipo. Compruebe que / bajo station.internal use Prefix. [Causa y comprobación](guides#guide=kubernetes-10&section=q107-ingress-prefix-matching)
 diagnostics.backend: Una ruta de station.internal puede seguir en 8099 o apuntar a otro backend. Compruebe que cada ruta use Service board en 8080, directamente o por un puerto TCP nombrado que resuelva a 8080. [Causa y comprobación](guides#guide=kubernetes-10&section=q107-ingress-board-service-port)
 diagnostics.http: Ingress puede estar configurado pero sin reconciliar, o no responder un endpoint de board. Envíe la cabecera Host al URL suministrado y compare el cuerpo con north-107. [Causa y comprobación](guides#guide=kubernetes-10&section=q107-ingress-live-request)
-diagnostics.wrong: Una regla general o backend por defecto puede aceptar un host sin coincidencia. Envíe la cabecera Host distinta al mismo URL y compruebe que la petición no tenga éxito. [Causa y comprobación](guides#guide=kubernetes-10&section=q107-ingress-unmatched-host)
+diagnostics.wrong: Una regla general o el backend predeterminado puede atender el otro Host. Comprueba que el primer código HTTP del mismo controlador sea 403, 404 o 421. [Causa y comprobación](guides#guide=kubernetes-10&section=q107-ingress-unmatched-host)
+diagnostics.host_probe: Un fallo de exec, un error de DNS o un tiempo de espera agotado pueden impedir la observación. Comprueba la URL y la conexión desde `client` y repite ambas peticiones. [Causa y comprobación](guides#guide=kubernetes-10&section=q107-ingress-live-request)
 diagnostics.probe_0_0: El observador puede detenerse antes de indicar una condición si falla el proceso o su entrada. Revise Python y el acceso a Ingress y Service. [Causa y comprobación](guides#guide=kubernetes-10&section=q107-ingress-contract-observer-input)

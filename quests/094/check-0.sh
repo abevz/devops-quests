@@ -102,13 +102,20 @@ test "$after" -ge "$before" || exit 1
 printf "%s\n" "$((after-before))"
 ')
 if ! [[ "$sample" =~ ^[0-9]+$ ]] || ! test "$sample" -le 5; then exit 1; fi
-test "$(timeout 4s kubectl exec --pod-running-timeout=2s deployment/board -c worker -- wget -qO- -T 3 http://board:8080)" = north-94
 )
 dq_legacy_status=$?
 set -e
 if [ "$dq_legacy_status" -ne 0 ]; then
  printf '%s\n' 'The native sample or serving condition is unmet: ✗ [DQ:performance_sample]'
  exit 1
+fi
+if ! body=$(timeout 4s kubectl exec --pod-running-timeout=2s deployment/board -c worker -- wget -qO- -T 3 http://board:8080); then
+  printf '%s\n' 'Serving response unavailable: ✗ [DQ:performance_sample]'
+  exit 1
+fi
+if ! test "$body" = north-94; then
+  printf '%s\n' 'Unexpected serving response: ✗ [DQ:performance_sample]'
+  exit 1
 fi
 python3 -I - <<'DQ_PERFORMANCE'
 import json
@@ -304,16 +311,13 @@ test "$dq_probe_status" -eq 0
 [ $? -eq 0 ] || failed=1
 (
 set -e
-set +e
-(
-set -e
-test "$(kubectl exec deployment/board -c worker -- wget -qO- -T 3 http://board:8080)" = north-94
-)
-code=$?
-set -e
-if [ "$code" -ne 0 ]; then
-  printf '%s\n' 'The actual producer response could not be verified: ✗ [DQ:performance_http]' >&2
-  exit "$code"
+if ! observed=$(kubectl exec deployment/board -c worker -- wget -qO- -T 3 http://board:8080); then
+  printf '%s\n' 'Observation unavailable (kubectl exec failed): ✗ [DQ:performance_http]' >&2
+  exit 1
+fi
+if ! test "$observed" = north-94; then
+  printf '%s\n' 'Unexpected value, expected north-94: ✗ [DQ:performance_http]' >&2
+  exit 1
 fi
 )
 [ $? -eq 0 ] || failed=1

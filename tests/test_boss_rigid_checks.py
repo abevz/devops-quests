@@ -532,6 +532,9 @@ if a[:2]==['get','service']:print('10.0.0.53');sys.exit(0)
 if a[0]!='exec':sys.exit(91)
 selected=(a[a.index('-c')+1] if '-c' in a else ('observer' if p['variant']!='reference' else 'worker'))
 good=(selected=='worker' and p['variant']!='wrong') or (selected=='observer' and p['variant']=='wrong')
+if p['expected']=='north-110' and 'nc' in a:
+ if not good or 'Host: wrong.station.internal' not in sys.stdin.read():sys.exit(1)
+ print('HTTP/1.1 404 Not Found\\r\\n\\r\\n',end='');sys.exit(0)
 if any('wrong.station.internal' in x or 'closed.station.internal' in x or x=='http://board:8080' and 'Host: north.station.internal' not in ' '.join(a) and p['expected']=='north-130' for x in a):sys.exit(1)
 if 'nslookup' in a:
  if not good:sys.exit(1)
