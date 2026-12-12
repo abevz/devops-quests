@@ -24,11 +24,14 @@ kubectl rollout status deploy/relay --timeout=3s >/dev/null || {
 [ $? -eq 0 ] || failed=1
 (
 set -e
-test "$(kubectl exec deployment/relay -c worker -- printenv ROUTE)" = north || {
-  code=$?
-  printf '%s\n' 'Running worker exposes ROUTE=north: ✗ [DQ:condition_2]' >&2
-  exit "$code"
-}
+if ! route=$(kubectl exec deployment/relay -c worker -- printenv ROUTE); then
+  printf '%s\n' 'Worker ROUTE unavailable: ✗ [DQ:condition_2]' >&2
+  exit 1
+fi
+if ! test "$route" = north; then
+  printf '%s\n' 'Running worker must expose ROUTE=north: ✗ [DQ:condition_2]' >&2
+  exit 1
+fi
 )
 [ $? -eq 0 ] || failed=1
 exit "$failed"

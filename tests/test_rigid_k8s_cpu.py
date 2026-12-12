@@ -14,14 +14,22 @@ def check(index=3):
         "objectives"
     ][index]["check"]
     # These fixtures model the original sampler, not the new consumer API state.
-    # Keep its full predicate byte-identical inside the current objective; the
-    # extended conditions have separate mocked and native regression coverage.
+    # Keep the frozen counter and worksheet logic. Run today's HTTP check,
+    # including its exit-status guard, before the separate consumer API checks.
     original = (
         (ROOT / "tests/fixtures/deepen-performance/094-legacy-check.sh")
         .read_text()
         .split("(\nset -e\n")[index + 1]
         .split("\n)\n[ $? -eq 0 ] || failed=1\n", 1)[0]
     )
+    if index == 3:
+        sampler, http = original.rsplit("\n", 1)
+        assert sampler + "\n)\ndq_legacy_status=$?" in current
+        request = http.removeprefix('test "').removesuffix('" = north-94')
+        observed = current.split("(\nset -euo pipefail\n", 1)[1].split("python3 -I - <<'DQ_PERFORMANCE'", 1)[0]
+        assert f"if ! body={request}; then" in observed
+        assert 'if ! test "$body" = north-94; then' in observed
+        return observed
     assert (
         "set +e\n(\nset -euo pipefail\n" + original + "\n)\ndq_legacy_status=$?"
         in current

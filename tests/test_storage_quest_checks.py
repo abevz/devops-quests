@@ -40,7 +40,17 @@ def run_check(tmp_path, number, stage, kubectl, facts, *, tar=None, archive=None
             if index == 3:
                 marker = "DQ_LEGACY_DISCOVERY_3"
                 current = current.split("<<'" + marker + "'\n", 1)[1].split("\n" + marker, 1)[0]
-            assert current.rstrip() == body.rstrip()
+                # Only the HTTP comparison changed. Exercise the shipped guard
+                # with the original identity probes and the original DNS check.
+                http = next(line for line in body.splitlines() if line.startswith('if ! test "$('))
+                before, after = body.split(http)
+                assert current.startswith(before) and current.rstrip().endswith(after.rstrip())
+                request = http.split('if ! test "', 1)[1].split('" = ledger-111;', 1)[0]
+                assert f"if ! body={request}; then" in current
+                assert 'elif ! test "$body" = ledger-111; then' in current
+                original = original.replace(body, current.rstrip())
+            else:
+                assert current.rstrip() == body.rstrip()
         source = original
     source = source.replace('/run/dq/facts/0', str(fact_dir))
     environment = {**os.environ, 'HOME': str(home), 'PATH': f'{bin_dir}:{os.environ["PATH"]}', 'DQ_NAMESPACE': 'test'}

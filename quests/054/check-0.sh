@@ -172,16 +172,13 @@ test "$dq_probe_status" -eq 0
 [ $? -eq 0 ] || failed=1
 (
 set -e
-set +e
-(
-set -e
-test "$(kubectl exec deployment/relay -c worker -- printenv ROUTE)" = north
-)
-code=$?
-set -e
-if [ "$code" -ne 0 ]; then
-  printf '%s\n' 'The current route could not be verified: ✗ [DQ:handover_route]' >&2
-  exit "$code"
+if ! observed=$(kubectl exec deployment/relay -c worker -- printenv ROUTE); then
+  printf '%s\n' 'Observation unavailable (kubectl exec failed): ✗ [DQ:handover_route]' >&2
+  exit 1
+fi
+if ! test "$observed" = north; then
+  printf '%s\n' 'Unexpected value, expected north: ✗ [DQ:handover_route]' >&2
+  exit 1
 fi
 )
 [ $? -eq 0 ] || failed=1

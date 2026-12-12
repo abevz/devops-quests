@@ -1,6 +1,9 @@
 """Condition explanations link to named sections in the public guide."""
 
 import ast
+import json
+import shlex
+import subprocess
 from pathlib import Path
 import re
 
@@ -618,3 +621,51 @@ def test_diagnostic_guide_targets_exist_in_every_reader_language(catalog):
                     }
                 for language in catalog.resources.languages:
                     assert sections[guide][language].count(anchor) == 1, (guide, anchor, language)
+
+
+@pytest.mark.parametrize("language", ["en", "ru", "pl", "es", "de"])
+@pytest.mark.parametrize(
+    "lesson,section,field",
+    [
+        ("kubernetes-9", "bounded-demand-retain-resource-budget", "resources"),
+        ("kubernetes-9", "bounded-demand-retain-producer-image", "image"),
+        ("ansible-11", "selective-restore-current-tenant-data", "tenant.json"),
+    ],
+)
+def test_094_096_lesson_jq_filters(catalog, language, lesson, section, field):
+    text = catalog.guide(lesson)["content"][language]
+    paragraph = text.split("{#" + section + "}", 1)[1].split("\n###", 1)[0]
+    command = paragraph.split("jq ", 1)[1].split("`", 1)[0]
+    expression = shlex.split(command)[0]
+    if field == "tenant.json":
+        expected = {"uid": 1001, "gid": 1001, "mode": 384}
+        document = {"app1": {field: {**expected, "json": {}}}}
+    else:
+        worker = {
+            "name": "worker",
+            "resources": {"limits": {"cpu": "50m"}},
+            "image": "demo",
+        }
+        expected = worker[field]
+        document = {
+            "spec": {
+                "template": {"spec": {"containers": [{"name": "sidecar"}, worker]}}
+            }
+        }
+    result = subprocess.run(
+        ["jq", "-e", expression],
+        input=json.dumps(document),
+        text=True,
+        capture_output=True,
+        timeout=5,
+    )
+    assert result.returncode == 0, result.stderr
+    assert json.loads(result.stdout) == expected
+
+
+@pytest.mark.parametrize("language", ["en", "ru", "pl", "es", "de"])
+def test_sync_lesson_distinguishes_hook_phases(catalog, language):
+    lesson = catalog.guide("cicd-gitops-3")["content"][language]
+    intro = lesson.split("\n\n", 1)[0]
+    assert intro.index("PreSync") < intro.index("PostSync")
+    assert "SyncFail" in intro

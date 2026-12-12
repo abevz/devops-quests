@@ -7,7 +7,7 @@ brief: "Клиент ещё не может обратиться к станци
   - Этап 2:\n  - Deployment `client` использует только поставленный приватный DNS-resolver.\n  - Из Deployment `client`\
   \ имя `station.internal` разрешается в полный требуемый адрес приватной точки входа.\n  - Приватный Ingress направляет\
   \ `/` для `station.internal` к приложению.\n  - Из Deployment `client` адрес `http://station.internal:8000` возвращает\
-  \ `north-110` для Host `station.internal` и отклоняет Host `wrong.station.internal`.\n\nНеуспех запроса не устанавливает\
+  \ `north-110` для Host `station.internal` и отклоняет Host `wrong.station.internal` (HTTP 403, 404 или 421).\n\nНеуспех запроса не устанавливает\
   \ его причину, а текущие наблюдения DNS и Ingress не доказывают, какие изменения или перезапуски произошли."
 debrief: Проверки наблюдали DNS клиента и результаты приватной маршрутизации.
 stages.0.brief: Клиент должен получать полный поставленный приватный DNS-адрес.
@@ -49,15 +49,15 @@ hints.2.text: |-
   kubectl exec deployment/client -c worker -- nslookup station.internal "$(kubectl get service station-dns -o jsonpath='{.spec.clusterIP}')"
   ```
 
-  Этап 2: Целевой Host возвращает `north-110`; запрос постороннего Host завершается неуспешно.
+  Этап 2. Для целевого Host ожидается `north-110`, для постороннего — HTTP 403, 404 или 421. Тайм-аут или ошибка DNS не засчитываются.
 
   ```sh
-  kubectl exec deployment/client -c worker -- wget -qO- -T 3 --header='Host: station.internal' http://station.internal:8000
-  if kubectl exec deployment/client -c worker -- wget -qO- -T 3 --header='Host: wrong.station.internal' http://station.internal:8000 >/dev/null 2>&1; then
-    printf 'Unexpected Host accepted\n' >&2; exit 1
-  else
-    printf 'Unrelated Host rejected\n'
-  fi
+  (
+    set -o pipefail
+    kubectl exec deployment/client -c worker -- wget -qO- -T 3 --header='Host: station.internal' http://station.internal:8000 || exit 1
+    printf 'GET / HTTP/1.1\r\nHost: wrong.station.internal\r\nConnection: close\r\n\r\n' |
+      timeout 4s kubectl exec -i deployment/client -c worker -- nc -w 3 station.internal 8000
+  )
   ```
 
   Ожидаемые наблюдения для этапа целиком:
@@ -65,7 +65,7 @@ hints.2.text: |-
   - Этап 2: Приватный класс, хост, путь и backend соответствуют требованиям.
 phrases.0: Я отделил разрешение DNS от ingress routing.
 phrases.1: Я сохранил требуемый путь запроса без обхода границ.
-phrases.2: Я наблюдал ошибку запроса с неверным Host.
+phrases.2: Я проверил код HTTP для постороннего Host.
 questions.0.points.0: Ingress-контроллер обрабатывает правила Host и path.
 questions.0.points.1: Указание прямо на табло обходит эту границу маршрутизации.
 questions.0.prompt: Почему hostname здесь должен указывать на ingress endpoint?
@@ -80,11 +80,12 @@ stages.1.objectives.1.text: Из Deployment `client` имя `station.internal` �
   точки входа.
 stages.1.objectives.2.text: Приватный Ingress направляет `/` для `station.internal` к приложению.
 stages.1.objectives.3.text: Из Deployment `client` адрес `http://station.internal:8000` возвращает `north-110` для
-  Host `station.internal` и отклоняет Host `wrong.station.internal`.
+  Host `station.internal` и отклоняет Host `wrong.station.internal` (HTTP 403, 404 или 421).
 diagnostics.dns_policy: Шаблон client мог вернуться к DNS-политике кластера. Проверьте dnsPolicy и сохраните None для выданной настройки nameserver. [Причина и проверка](guides#guide=private-dns&section=q110-client-dns-policy)
 diagnostics.ingress_class: Ingress мог использовать класс другого контроллера, либо не читается выданный класс. Сравните ingressClassName с предоставленным приватным классом перед проверкой маршрутов. [Причина и проверка](guides#guide=kubernetes-10&section=q110-ingress-private-class)
 diagnostics.http: Ingress мог быть настроен, пока контроллер ещё применяет изменения либо endpoint board недоступен. Отправьте подходящий заголовок Host на station.internal:8000 и сравните ответ с north-110. [Причина и проверка](guides#guide=kubernetes-10&section=q110-ingress-live-request)
-diagnostics.wrong: Правило для всех хостов или backend по умолчанию может принимать неподходящий хост. Отправьте другой заголовок Host через тот же URL и проверьте, что запрос не проходит. [Причина и проверка](guides#guide=kubernetes-10&section=q110-ingress-unmatched-host)
+diagnostics.wrong: Правило для всех хостов или backend по умолчанию может обработать посторонний Host. Проверьте, что первый код HTTP от того же контроллера равен 403, 404 или 421. [Причина и проверка](guides#guide=kubernetes-10&section=q110-ingress-unmatched-host)
+diagnostics.host_probe: Ошибка exec, сбой DNS или тайм-аут могут помешать проверке. Проверьте URL и доступность контроллера из `client`, затем повторите оба запроса. [Причина и проверка](guides#guide=kubernetes-10&section=q110-ingress-live-request)
 diagnostics.nameserver: В client мог отсутствовать nameserver, остаться старый адрес или появиться другой резолвер. Сравните адреса с единственным текущим ClusterIP station-dns. Ошибка чтения Service или Deployment также даёт этот маркер. [Причина и проверка](guides#guide=private-dns&section=q110-incident-current-dns-server)
 diagnostics.answer: Резолвер мог всё ещё возвращать для station.internal старый loopback или не прочитать изменённый Corefile. Запросите station-dns явно из client и сравните ответ с зафиксированным адресом прокси. [Причина и проверка](guides#guide=private-dns&section=q110-incident-resolver-answer)
 diagnostics.host: Правило station.internal могло отсутствовать или не иметь подходящего корневого пути. Проверьте / с Exact или Prefix. Если заданы оба типа, для корневого запроса сначала смотрите Exact. [Причина и проверка](guides#guide=kubernetes-10&section=q110-incident-station-root-rule)

@@ -26,8 +26,12 @@ kubectl get deploy/route-worker -o json | jq -e '
 set -e
 kubectl get deploy/route-worker -o json | jq -e '.spec.replicas >= 1 and .status.readyReplicas >= 1' >/dev/null &&
 kubectl rollout status deploy/route-worker --timeout=3s >/dev/null &&
-test "$(kubectl exec deploy/route-worker -c worker -- printenv ROUTE)" = north || {
-  printf '%s\n' 'Check rollout and running worker environment: ✗ [DQ:condition_2]' >&2
+route=$(kubectl exec deploy/route-worker -c worker -- printenv ROUTE) || {
+  printf '%s\n' 'Rollout or worker environment unavailable: ✗ [DQ:condition_2]' >&2
+  exit 1
+}
+test "$route" = north || {
+  printf '%s\n' 'Running worker must expose ROUTE=north: ✗ [DQ:condition_2]' >&2
   exit 1
 }
 )
