@@ -2,6 +2,7 @@
 
 import asyncio
 import contextlib
+import logging
 import sqlite3
 import time
 from urllib.parse import quote, urlsplit
@@ -15,6 +16,7 @@ from .scoring import POLICY
 from .terminal import TerminalHub
 
 COOKIE = "devops_quests_session"
+logger = logging.getLogger(__name__)
 
 
 def make_app(
@@ -134,9 +136,7 @@ def make_app(
                     },
                 )
         except Exception:
-            import logging
-
-            logging.getLogger(__name__).exception("Request failed")
+            logger.exception("Request failed")
             response = web.json_response(
                 {"error": {"key": "error.operation"}},
                 status=500,
@@ -623,20 +623,33 @@ def make_app(
     async def context(_):
         if labs:
             await labs.recover()
+        stopping = False
+
+        def watch_poll(task):
+            if not stopping:
+                error = None if task.cancelled() else task.exception()
+                logger.error("Bay polling stopped unexpectedly", exc_info=error)
+
         task = asyncio.create_task(engine.background())
+        task.add_done_callback(watch_poll)
         update_task = asyncio.create_task(updates.run())
-        yield
-        update_task.cancel()
-        with contextlib.suppress(asyncio.CancelledError):
-            await update_task
-        task.cancel()
-        with contextlib.suppress(asyncio.CancelledError):
-            await task
-        for run in store.active():
-            await asyncio.to_thread(engine.runtime.teardown, run)
-            store.update(run, status="interrupted", ended=store.clock())
-        if labs:
-            await labs.shutdown()
+        try:
+            yield
+        finally:
+            stopping = True
+            task.cancel()
+            update_task.cancel()
+            try:
+                results = await asyncio.gather(task, update_task, return_exceptions=True)
+                for result in results:
+                    if isinstance(result, Exception):
+                        logger.error("Background task failed", exc_info=result)
+                await asyncio.to_thread(engine.recover)
+            except Exception:
+                logger.exception("Bay recovery failed during shutdown")
+            finally:
+                if labs:
+                    await labs.shutdown()
 
     app.cleanup_ctx.append(context)
     return app

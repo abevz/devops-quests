@@ -7,6 +7,7 @@ import random
 import re
 from subprocess import TimeoutExpired
 
+logger = logging.getLogger(__name__)
 
 
 class Engine:
@@ -71,23 +72,61 @@ class Engine:
         run = self.store.create_run(
             user, number, mode, minutes, route=track if mode == "track" else ""
         )
+        await self._prepare(run, initial=True)
+        return self.store.run(run["id"], user)
+
+    async def _prepare(self, run, *, initial=False):
         self.preparing.add(run["id"])
         try:
-            await asyncio.to_thread(self.runtime.create, run)
+            if initial:
+                await self._runtime_step(self.runtime.create, run)
             await self.setup_stage(run)
-            self.store.ready(run)
-        except Exception:
-            self.store.update(run, status="setup_failed", ended=self.store.clock())
-            await asyncio.to_thread(self.runtime.teardown, run)
+            if initial:
+                self.store.ready(run)
+        except (Exception, asyncio.CancelledError):
+            self.store.update(
+                run, status="setup_failed", ended=self.store.clock(), cleanup=True
+            )
+            try:
+                await self._runtime_step(self._cleanup, run)
+            except Exception:
+                # Preserve the preparation error or cancellation for the caller.
+                logger.exception("Failed setup still needs cleanup: %s", run["id"])
             raise
         finally:
             self.preparing.discard(run["id"])
-        return self.store.run(run["id"], user)
+
+    @staticmethod
+    async def _runtime_step(operation, *args, **kwargs):
+        # Cancelling to_thread cannot stop its worker. Drain it before teardown.
+        task = asyncio.create_task(asyncio.to_thread(operation, *args, **kwargs))
+        try:
+            await asyncio.shield(task)
+        except asyncio.CancelledError:
+            await asyncio.gather(task, return_exceptions=True)
+            raise
+
+    def _cleanup(self, run):
+        self.runtime.teardown(run)
+        self.store.cleaned(run)
+
+    def recover(self):
+        """Reconcile interrupted and finished bays with the normal scoped teardown."""
+        interrupted = self.store.active()
+        for run in interrupted:
+            self.store.update(
+                run, status="interrupted", ended=self.store.clock(), cleanup=True
+            )
+        for run in self.store.pending_cleanup():
+            try:
+                self._cleanup(run)
+            except Exception:
+                logger.exception("Bay cleanup failed: %s", run["id"])
 
     async def setup_stage(self, run):
         self.keep_observations.pop(run["id"], None)
         script = self.catalog.script(run["level"], run["stage"], "setup")
-        await asyncio.to_thread(
+        await self._runtime_step(
             self.runtime.exec,
             run,
             "set -euo pipefail\ncd ~/quest\n" + script,
@@ -96,9 +135,10 @@ class Engine:
         quest = self.catalog.quests[run["level"]]
         facts = quest.get("immutable", {}).get(run["stage"], [])
         if facts:
-            await asyncio.to_thread(self.runtime.capture_facts, run, facts)
+            await self._runtime_step(self.runtime.capture_facts, run, facts)
+        fields = {"stage": run["stage"], "goals": []} if run["stage"] else {}
         if run["mode"] != "exam":
-            events = run["events"] + [
+            fields["events"] = run["events"] + [
                 {
                     "who": (
                         "npc.maya",
@@ -111,7 +151,8 @@ class Engine:
                     "at": self.store.clock(),
                 }
             ]
-            self.store.update(run, events=events)
+        if fields:
+            self.store.update(run, **fields)
 
     async def poll(self, run, final=False):
         async with self.lock(run):
@@ -127,8 +168,8 @@ class Engine:
                 else None
             )
             if reason:
-                self.store.update(run, status=reason, ended=now)
-                await asyncio.to_thread(self.runtime.teardown, run)
+                self.store.update(run, status=reason, ended=now, cleanup=True)
+                await self._runtime_step(self._cleanup, run)
                 return self.store.run(run["id"], run["user_id"])
             quest = self.catalog.quests[run["level"]]
             if run["level"] in {78, 93, 121, 123}:
@@ -201,14 +242,12 @@ class Engine:
             outcome = {"status": "failed", "stage": run["stage"], "remaining": failures}
             if all(goals):
                 if run["stage"] + 1 < len(quest["stages"]):
-                    self.store.update(run, stage=run["stage"] + 1, goals=[])
-                    run = self.store.run(run["id"], run["user_id"])
-                    await self.setup_stage(run)
+                    await self._prepare(dict(run, stage=run["stage"] + 1, events=events))
                     outcome = {"status": "advanced"}
                 elif final:
                     run = self.store.run(run["id"], run["user_id"])
-                    run = self.store.finish(run)
-                    await asyncio.to_thread(self.runtime.teardown, run)
+                    run = self.store.finish(run, cleanup=True)
+                    await self._runtime_step(self._cleanup, run)
                     run["check_result"] = {"status": "passed"}
                     return run
             result = self.store.run(run["id"], run["user_id"])
@@ -226,7 +265,7 @@ class Engine:
                 run = self.store.run(run["id"], user)
                 if run["status"] == "active":
                     self.store.revoke_agent_tokens(user, "quest", run["id"])
-                    await asyncio.to_thread(self.runtime.teardown, run)
+                    await self._runtime_step(self.runtime.teardown, run)
                     self.store.update(run, status="abandoned", ended=self.store.clock())
                 return self.store.run(run["id"], user)
 
@@ -237,8 +276,12 @@ class Engine:
                 if run["status"] != "active":
                     raise ValueError("error.no_active")
                 self.store.revoke_agent_tokens(run["user_id"], "quest", run["id"])
-                await asyncio.to_thread(self.runtime.teardown, run)
-                self.store.update(run, status="reset", ended=self.store.clock())
+                self.preparing.add(run["id"])
+                try:
+                    await self._runtime_step(self.runtime.teardown, run)
+                    self.store.reset_run(run)
+                finally:
+                    self.preparing.discard(run["id"])
             fresh = await self._start(
                 run["user_id"],
                 run["level"],
@@ -248,10 +291,12 @@ class Engine:
                 else 15,
                 run.get("route") or None,
             )
-            self.store.update(fresh, resets=run["resets"] + 1, hints=run["hints"])
+            self.store.update(fresh, resets=run["resets"] + 1)
             return self.store.run(fresh["id"], fresh["user_id"])
 
     def hint(self, run):
+        if run["id"] in self.preparing:
+            raise ValueError("error.preparing")
         if run["mode"] == "exam":
             raise PermissionError("error.exam_hint")
         if run["status"] != "active":
@@ -366,16 +411,22 @@ class Engine:
 
     async def background(self):
         while True:
-            for run in self.store.active():
+            try:
+                runs = self.store.active()
+            except Exception:
+                logger.exception("Cannot list active bays; retrying next poll")
+                runs = []
+            for run in runs:
                 try:
                     await self.poll(run)
                 except Exception:
                     self.keep_observations.pop(run["id"], None)
-                    logging.getLogger(__name__).exception(
-                        "Bay probe failed: %s", run["id"]
-                    )
+                    logger.exception("Bay probe failed: %s", run["id"])
                     # Keep a failed probe distinct from a solved objective.
-                    current = self.store.run(run["id"], run["user_id"])
-                    if current and current["status"] == "active":
-                        self.store.update(current, goals=[])
+                    try:
+                        current = self.store.run(run["id"], run["user_id"])
+                        if current and current["status"] == "active":
+                            self.store.update(current, goals=[])
+                    except Exception:
+                        logger.exception("Cannot clear failed probe: %s", run["id"])
             await asyncio.sleep(2.5)

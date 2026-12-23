@@ -103,10 +103,8 @@ def main():
                 flush=True,
             )
     # A previous process may have died while a quest was active. Reclaim only our bays.
-    for run in store.active():
-        runtime.teardown(run)
-        store.update(run, status="interrupted", ended=store.clock())
     engine = Engine(store, Catalog(), runtime)
+    engine.recover()
     profiles = LabCatalog(ROOT)
     labs = LabManager(
         store,
