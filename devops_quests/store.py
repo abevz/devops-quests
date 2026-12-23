@@ -63,6 +63,8 @@ class Store:
               resets INTEGER DEFAULT 0, goals TEXT DEFAULT '[]', events TEXT DEFAULT '[]',
               commands TEXT DEFAULT '[]', score INTEGER DEFAULT 0, ended REAL);
             CREATE UNIQUE INDEX IF NOT EXISTS one_active_bay ON runs(user_id) WHERE status='active';
+            CREATE TABLE IF NOT EXISTS pending_cleanup(
+              run_id TEXT PRIMARY KEY REFERENCES runs(id));
             CREATE TABLE IF NOT EXISTS progress(user_id INTEGER, level INTEGER, score INTEGER,
               seconds REAL, hints INTEGER, finished REAL, achievements TEXT,
               PRIMARY KEY(user_id,level));
@@ -901,7 +903,7 @@ class Store:
                 )
             return self.decode(
                 db.execute(
-                    "SELECT * FROM runs WHERE user_id=? ORDER BY started DESC LIMIT 1",
+                    "SELECT * FROM runs WHERE user_id=? ORDER BY started DESC,rowid DESC LIMIT 1",
                     (user,),
                 ).fetchone()
             )
@@ -913,6 +915,19 @@ class Store:
                 for row in db.execute("SELECT * FROM runs WHERE status='active'")
             ]
 
+    def pending_cleanup(self):
+        with self.connect() as db:
+            return [
+                self.decode(row)
+                for row in db.execute(
+                    "SELECT runs.* FROM runs JOIN pending_cleanup ON runs.id=run_id"
+                )
+            ]
+
+    def cleaned(self, run):
+        with self.connect() as db:
+            db.execute("DELETE FROM pending_cleanup WHERE run_id=?", (run["id"],))
+
     def create_run(self, user, level, mode, minutes=15, route=""):
         now = self.clock()
         identifier = secrets.token_hex(12)
@@ -921,12 +936,10 @@ class Store:
             self._actor(db, {"user_id": user})
             if db.execute("SELECT 1 FROM labs WHERE slot=1").fetchone():
                 raise ValueError("error.lab_busy")
-            pending = db.execute(
-                "SELECT count FROM briefing_hints WHERE user_id=? AND level=?",
-                (user, level),
-            ).fetchone()
+            if db.execute("SELECT 1 FROM pending_cleanup").fetchone():
+                raise ValueError("error.busy")
             db.execute(
-                "INSERT INTO runs(id,user_id,level,mode,status,started,activity,deadline,route,hints) VALUES(?,?,?,?,'active',?,?,?,?,?)",
+                "INSERT INTO runs(id,user_id,level,mode,status,started,activity,deadline,route) VALUES(?,?,?,?,'active',?,?,?,?)",
                 (
                     identifier,
                     user,
@@ -936,13 +949,27 @@ class Store:
                     now,
                     now + minutes * 60 if mode == "exam" else None,
                     route,
-                    pending[0] if pending and mode != "exam" else 0,
                 ),
             )
-            db.execute(
-                "DELETE FROM briefing_hints WHERE user_id=? AND level=?", (user, level)
-            )
         return self.run(identifier, user)
+
+    def reset_run(self, run):
+        """Return accepted hints to the briefing until the replacement is ready."""
+        with self.connect() as db:
+            changed = db.execute(
+                "UPDATE runs SET status='reset',ended=? WHERE id=? AND status='active'",
+                (self.clock(), run["id"]),
+            )
+            if not changed.rowcount:
+                raise ValueError("error.no_active")
+            db.execute(
+                """INSERT INTO briefing_hints(user_id,level,count)
+                   SELECT user_id,level,hints FROM runs
+                   WHERE id=? AND hints>0 AND mode!='exam'
+                   ON CONFLICT(user_id,level) DO UPDATE SET count=max(count,excluded.count)""",
+                (run["id"],),
+            )
+            self._revoke_agent_tokens(db, run["user_id"], "quest", run["id"])
 
     def labs(self, user=None, occupied=False):
         with self.connect() as db:
@@ -994,6 +1021,7 @@ class Store:
             self._actor(db, {"user_id": lab["user_id"]})
             if (
                 db.execute("SELECT 1 FROM runs WHERE status='active'").fetchone()
+                or db.execute("SELECT 1 FROM pending_cleanup").fetchone()
                 or db.execute(
                     "SELECT 1 FROM labs WHERE slot=1 AND id!=?", (lab["id"],)
                 ).fetchone()
@@ -1022,12 +1050,22 @@ class Store:
         now = self.clock()
         duration = run["deadline"] - run["started"] if run["deadline"] else None
         with self.connect() as db:
-            db.execute(
-                "UPDATE runs SET started=?,activity=?,deadline=? WHERE id=? AND status='active'",
+            changed = db.execute(
+                """UPDATE runs SET started=?,activity=?,deadline=?,
+                   hints=coalesce((SELECT count FROM briefing_hints b
+                     WHERE b.user_id=runs.user_id AND b.level=runs.level AND runs.mode!='exam'),hints)
+                   WHERE id=? AND status='active'""",
                 (now, now, now + duration if duration else None, run["id"]),
             )
+            if not changed.rowcount:
+                raise ValueError("error.no_active")
+            if run["mode"] != "exam":
+                db.execute(
+                    "DELETE FROM briefing_hints WHERE user_id=? AND level=?",
+                    (run["user_id"], run["level"]),
+                )
 
-    def update(self, run, **fields):
+    def update(self, run, *, cleanup=False, **fields):
         allowed = {
             "status",
             "activity",
@@ -1055,11 +1093,13 @@ class Store:
             )
             if "status" in fields and fields["status"] != "active":
                 self._revoke_agent_tokens(db, run["user_id"], "quest", run["id"])
+                if cleanup:
+                    db.execute("INSERT INTO pending_cleanup VALUES(?)", (run["id"],))
 
-    def finish(self, run):
+    def finish(self, run, *, cleanup=False):
         now = self.clock()
         if run["deadline"] and now > run["deadline"]:
-            self.update(run, status="expired", ended=now)
+            self.update(run, status="expired", ended=now, cleanup=cleanup)
             return self.run(run["id"], run["user_id"])
         seconds = max(0, now - run["started"])
         score = breakdown(seconds, run["hints"], run["resets"])["score"]
@@ -1085,6 +1125,8 @@ class Store:
                     db.execute("SELECT * FROM runs WHERE id=?", (run["id"],)).fetchone()
                 )
             self._revoke_agent_tokens(db, run["user_id"], "quest", run["id"])
+            if cleanup:
+                db.execute("INSERT INTO pending_cleanup VALUES(?)", (run["id"],))
             self._insert_quest_event(
                 db,
                 run["user_id"],

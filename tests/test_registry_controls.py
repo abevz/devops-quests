@@ -114,6 +114,9 @@ async def test_agent_runs_before_objectives_only_for_an_active_unexpired_bay(
         def update(self, value, **fields):
             run.update(fields)
 
+        def cleaned(self, value):
+            assert value["id"] == run["id"]
+
     engine = Engine.__new__(Engine)
     engine.store = Store()
     engine.locks = {}

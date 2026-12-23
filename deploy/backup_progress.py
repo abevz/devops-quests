@@ -5,27 +5,33 @@ import argparse
 import os
 import sqlite3
 import subprocess
+import tempfile
+from contextlib import closing
 from pathlib import Path
 
 
 def backup(source, destination):
-    source, destination = Path(source).resolve(), Path(destination).resolve()
+    source, destination = Path(source).resolve(), Path(destination).absolute()
     if not source.is_file():
         raise FileNotFoundError(source)
-    if destination.exists():
+    if destination.exists() or destination.is_symlink():
         raise FileExistsError(destination)
     destination.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     os.chmod(destination.parent, 0o700)
-    # Create privately before sqlite opens it, independent of caller umask.
-    with destination.open("xb"):
-        os.chmod(destination, 0o600)
-    with (
-        sqlite3.connect(source.as_uri() + "?mode=ro", uri=True) as reader,
-        sqlite3.connect(destination) as writer,
-    ):
-        reader.backup(writer)
-        if writer.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
-            raise RuntimeError("Backup integrity check failed")
+    fd, temporary = tempfile.mkstemp(dir=destination.parent, prefix=".snapshot-")
+    try:
+        os.close(fd)
+        with (
+            closing(sqlite3.connect(source.as_uri() + "?mode=ro", uri=True)) as reader,
+            closing(sqlite3.connect(temporary)) as writer,
+        ):
+            reader.backup(writer)
+            if writer.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
+                raise RuntimeError("Backup integrity check failed")
+        # Same filesystem, atomic publication, no replacement of a racing backup.
+        os.link(temporary, destination)
+    finally:
+        Path(temporary).unlink(missing_ok=True)
     return destination
 
 

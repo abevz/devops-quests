@@ -37,7 +37,8 @@ def snapshot(store):
     return hashlib.sha256(json.dumps(data, sort_keys=True).encode()).hexdigest()
 
 
-def test_additive_migration_and_rollback_preserve_state(tmp_path):
+@pytest.mark.parametrize("table", ["quest_events", "pending_cleanup"])
+def test_additive_migration_and_rollback_preserve_state(tmp_path, table):
     store = Store(tmp_path / "progress.db", clock=lambda: 100)
     store.bootstrap()
     store.set_preferences(1, "de", "ru")
@@ -45,18 +46,21 @@ def test_additive_migration_and_rollback_preserve_state(tmp_path):
     store.finish(store.create_run(1, 1, "normal"))
     store.save_lab(1, "helm", "1:synthetic")
     with store.connect() as db:
-        db.execute("DROP TABLE quest_events")
+        db.execute(f"DROP TABLE {table}")
     initial = snapshot(store)
 
     migrated = Store(store.path)
-    migrated.record_quest_event(1, 2, "hint", step=3)
-    assert migrated.quest_metrics()["totals"]["hint_3"] == 1
+    if table == "quest_events":
+        migrated.record_quest_event(1, 2, "hint", step=3)
+        assert migrated.quest_metrics()["totals"]["hint_3"] == 1
+    else:
+        assert migrated.pending_cleanup() == []
     forward = snapshot(migrated)
 
     with migrated.connect() as db:
-        db.execute("DROP TABLE quest_events")
+        db.execute(f"DROP TABLE {table}")
         assert not db.execute(
-            "SELECT 1 FROM sqlite_master WHERE name='quest_events_level_kind'"
+            "SELECT 1 FROM sqlite_master WHERE tbl_name=?", (table,)
         ).fetchone()
         assert db.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
         assert not db.execute("PRAGMA foreign_key_check").fetchall()
@@ -98,6 +102,8 @@ async def test_only_new_hints_and_explicit_checks_are_recorded(tmp_path):
     for _ in range(4):
         store.reveal_briefing_hint(1, 1, 3, confirmed=True)
     run = store.create_run(1, 1, "free")
+    store.ready(run)
+    run = store.run(run["id"], 1)
     assert run["hints"] == 3
     engine.hint(run)
     assert events(store) == [("hint", None, step, None, None) for step in (1, 2, 3)]
