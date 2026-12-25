@@ -1,5 +1,5 @@
 import { agentButtonVisible, claudeCodeCommand, mcpClientJson } from "./agent-mcp.mjs";
-import { storageGet, storageSet, sidebarKey, readCollapsed, saveCollapsed, installNavigationIcons } from "./navigation.mjs";
+import { storageSet, sidebarKey, readCollapsed, saveCollapsed, installNavigationIcons } from "./navigation.mjs";
 import { renderDiagrams } from "./diagrams.mjs";
 import { referenceParts } from "./reference.mjs";
 import {
@@ -45,7 +45,6 @@ const tracks = ["Kubernetes", "Ansible", "OpenTofu", "Platform", "Boss"];
 const filters = { mode: "normal", path: "Kubernetes", track: "", difficulty: "", status: "", search: "" };
 const shownAnswers = new Set();
 let updateInfo = null, updateRequest = false, buildSignature, layoutUser, tooltipItem;
-let themeMode = storageGet("dq-theme") ?? "system";
 installNavigationIcons();
 let routing = true;
 let guidesData, guideData, guideSection, labData, selectedLab, selectedProfile;
@@ -178,7 +177,7 @@ function applyLanguage() {
     }
     select.value = value || (all ? "" : filters.path);
   }
-  theme(themeMode);
+  renderTheme();
   for (const tab of terminals) {
     tab.button.textContent = t("terminal.tab", { number: tab.id });
     tab.label.querySelector(".close-terminal").setAttribute("aria-label", t("terminal.close", { number: tab.id }));
@@ -246,7 +245,7 @@ $("nav-toggle").onclick = () => {
 };
 $("nav-backdrop").onclick = closeNavigation;
 document.addEventListener("keydown", (event) => {
-  if (event.key === "Escape" && document.body.classList.contains("navigation-open")) {
+  if (event.key === "Escape" && document.body.classList.contains("navigation-open") && !themeMenu.matches(":popover-open")) {
     closeNavigation();
     $("nav-toggle").focus();
   }
@@ -386,20 +385,31 @@ function screen(id) {
     if (url.href !== location.href) history.pushState(null, "", url);
   }
 }
-function theme(mode) {
-  themeMode = mode;
-  storageSet("dq-theme", mode);
-  document.documentElement.dataset.theme =
-    mode === "system" ? (matchMedia("(prefers-color-scheme:dark)").matches ? "dark" : "light") : mode;
-  $("theme").querySelector(".nav-label").textContent = t("theme." + mode);
-  $("theme").setAttribute("aria-label", t("theme." + mode));
+const themeMenu = $("theme-menu");
+for (const choice of window.DQTheme.choices) {
+  const button = el("button");
+  button.value = choice;
+  button.dataset.i18n = "theme." + choice;
+  button.onclick = () => {
+    window.DQTheme.select(choice);
+    themeMenu.hidePopover();
+  };
+  themeMenu.append(button);
 }
-theme(themeMode);
-$("theme").onclick = () =>
-  theme(["system", "dark", "light"][(["system", "dark", "light"].indexOf(themeMode) + 1) % 3]);
-matchMedia("(prefers-color-scheme:dark)").addEventListener("change", () => {
-  if (themeMode === "system") theme("system");
-});
+function renderTheme() {
+  $("theme-current").textContent = t("theme." + window.DQTheme.mode);
+  for (const button of themeMenu.children) {
+    const active = button.value === document.documentElement.dataset.theme;
+    button.setAttribute("aria-pressed", String(active));
+    button.autofocus = active;
+  }
+}
+window.DQTheme.onchange = () => {
+  renderTheme();
+  renderSidebar();
+  for (const tab of terminals) tab.term.options = window.DQTheme.terminalOptions();
+  if (!$("guide-reader").hidden) void renderDiagrams($("guide-reader"));
+};
 $("login-form").onsubmit = (e) => {
   e.preventDefault();
   action(async () => {
@@ -1449,20 +1459,7 @@ function newTerminal() {
     fontFamily: '"DejaVu Sans Mono", monospace',
     fontSize: 13,
     scrollback: 2000,
-    theme: {
-      background: "#282828",
-      foreground: "#d4be98",
-      cursor: "#a9b665",
-      selectionBackground: "#504945",
-      black: "#32302f",
-      red: "#ea6962",
-      green: "#a9b665",
-      yellow: "#d8a657",
-      blue: "#7daea3",
-      magenta: "#d3869b",
-      cyan: "#89b482",
-      white: "#d4be98",
-    },
+    ...window.DQTheme.terminalOptions(),
   });
   tab.fit = new window.DQTerminal.FitAddon();
   tab.term.loadAddon(tab.fit);
