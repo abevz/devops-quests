@@ -137,6 +137,10 @@ async def test_auth_csrf_basepath_ws_and_no_reference_exposure(profile):
     await client.start_server()
     try:
         origin = str(client.make_url("")).rstrip("/")
+        # A saved theme must be available on the sign-in page, before the first paint.
+        html = await (await client.get("/devops/")).text()
+        assert html.index('<script src="assets/theme.js"></script>') < html.index('rel="stylesheet"')
+        assert (await client.get("/devops/assets/theme.js")).status == 200
         response = await client.get("/devops/api/state")
         assert response.status == 401
         with pytest.raises(Exception) as error:

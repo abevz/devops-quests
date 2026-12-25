@@ -99,7 +99,7 @@ async function draw(container) {
   const colors = Object.fromEntries(
     ["bg", "panel", "surface", "fg", "aqua"].map((key) => [key, style.getPropertyValue("--" + key).trim()]),
   );
-  mermaid.initialize(diagramConfig(colors, document.documentElement.dataset.theme === "dark"));
+  mermaid.initialize(diagramConfig(colors, style.colorScheme === "dark"));
   for (const code of codes) {
     const figure = code.closest("figure");
     const pre = code.closest("pre");

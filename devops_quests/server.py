@@ -176,6 +176,7 @@ def make_app(
         # Restrict static content; quest setup/check/reference files are never served.
         allowed = {
             "app.js",
+            "theme.js",
             "agent-mcp.mjs",
             "styles.css",
             "terminal.js",
