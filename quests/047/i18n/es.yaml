@@ -19,7 +19,8 @@ brief: |-
     - La suma de `station` es el SHA-256 de `~/quest/north.txt` en la workstation.
   - Plan guardado en la workstation:
     - Ruta: `~/quest/upgrade-plan.json`.
-    - Cada acción de recurso es `no-op`.
+    - Las versiones y la suma de comprobación del plan coinciden con la salida `contracts`.
+    - El plan incluye exactamente los recursos originales, cada uno con la acción `no-op`.
   - Convergencia de infraestructura:
     - Sin cambios de infraestructura pendientes; código de salida del plan detallado `0`.
 
@@ -50,16 +51,19 @@ hints.1.text: |-
     tofu show -json upgrade.plan > upgrade-plan.json
   ```
 
-  Revisa el plan guardado y aplícalo solo cuando todas las acciones de recursos sean no-op.
+  Aplica el plan solo si cada dirección original aparece una vez con la acción no-op y no hay otras direcciones.
 
   ```sh
-  jq -e 'all(.resource_changes[]; .change.actions == ["no-op"])' upgrade-plan.json >/dev/null &&
+  jq -e --rawfile old /run/dq/facts/0/original-addresses '
+    (.resource_changes | map(.address) | sort) == ($old | split("\n") | map(select(length > 0)) | sort)
+    and all(.resource_changes[]; .change.actions == ["no-op"])
+  ' upgrade-plan.json >/dev/null &&
     tofu apply -input=false -no-color upgrade.plan
   ```
 hints.2.text: |-
   Verifica el resultado desde `~/quest` en la workstation:
 
-  - `diff -u <(tofu state list | sort) <(sort original-addresses); tofu output -json ids | jq -e --slurpfile old original-ids.json '. == $old[0]'` — No hay diferencias de inventario; la comparación de ID imprime `true`.
+  - `diff -u <(tofu state list | sort) <(sort /run/dq/facts/0/original-addresses); tofu output -json ids | jq -e --slurpfile old /run/dq/facts/0/original-ids.json '. == $old[0]'` — No hay diferencias de inventario; la comparación de ID imprime `true`.
   - `cat north.txt depot.txt; tofu output -json contracts; sha256sum north.txt` — Los archivos muestran `north-47` y `depot-47`; `station` informa la versión `2` y la suma mostrada, y `depot` la versión `1`.
   - `jq -r '.resource_changes[] | .address + " " + (.change.actions | join(","))' upgrade-plan.json; tofu plan -input=false -detailed-exitcode -no-color` — Cada acción guardada es `no-op`; el plan actual termina con `0` sin cambios.
 
@@ -76,11 +80,10 @@ stages.0.objectives.1.text: La salida `ids` conserva los ID originales del prove
 stages.0.objectives.2.text: En la workstation, `north.txt` contiene `north-47`; `depot.txt` contiene `depot-47`.
 stages.0.objectives.3.text: La salida `contracts` informa la versión `2` de `station` con el SHA-256 de
   `north.txt` en la workstation, y la versión `1` de `depot`.
-stages.0.objectives.4.text: El archivo `upgrade-plan.json` en la workstation registra solo acciones de
-  recurso `no-op`.
+stages.0.objectives.4.text: El archivo `upgrade-plan.json` de la estación de trabajo incluye exactamente los recursos originales, cada uno con la acción `no-op`.
 stages.0.objectives.5.text: OpenTofu no informa cambios de infraestructura pendientes.
-diagnostics.condition_0: Las direcciones actuales del estado difieren de original-addresses o no pueden leerse; puede haber cambiado una llamada de módulo o dirección, recursos extra o falta el inventario guardado. [Causa y comprobación](guides#guide=terraform-7.1&section=module-upgrade-addresses)
-diagnostics.condition_1: La salida ids difiere de original-ids.json o es ilegible; puede haber cambiado el contenido o la identidad, las salidas no se aplicaron o el JSON guardado falta o es inválido. [Causa y comprobación](guides#guide=terraform-7.1&section=module-upgrade-identities)
+diagnostics.condition_0: OpenTofu no pudo leer las direcciones de los recursos del estado o estas difieren de la lista de `/run/dq/facts/0/original-addresses`. La lista puede cambiar al renombrar una llamada a un módulo o añadir un recurso. [Causa y comprobación](guides#guide=terraform-7.1&section=module-upgrade-addresses)
+diagnostics.condition_1: No se puede leer la salida `ids` o su valor difiere de la copia protegida en `/run/dq/facts/0/original-ids.json`. Es posible que haya cambiado el contenido de los archivos o que aún no se hayan aplicado los cambios en `ids`. [Causa y comprobación](guides#guide=terraform-7.1&section=module-upgrade-identities)
 diagnostics.condition_2: north.txt no puede leerse o no contiene north-47; la actualización de module.station puede haber cambiado el contenido o el archivo gestionado fue editado o eliminado. [Causa y comprobación](guides#guide=terraform-7.1&section=module-upgrade-files)
 diagnostics.condition_3: depot.txt no puede leerse o no contiene depot-47; una edición o apply puede haber cambiado el archivo que debe conservarse con module.depot. [Causa y comprobación](guides#guide=terraform-7.1&section=module-upgrade-files)
 diagnostics.condition_4: contracts.station.release no es 2 o no puede leerse; module.station puede seguir usando modules/v1, la inicialización está desactualizada o las salidas no se aplicaron. [Causa y comprobación](guides#guide=terraform-7.1&section=module-upgrade-current-contracts)
@@ -88,5 +91,5 @@ diagnostics.condition_5: contracts.station.checksum no coincide con sha256(north
 diagnostics.condition_6: contracts.depot.release no es 1 o no puede leerse; module.depot puede haberse actualizado junto con module.station o las salidas ya no conservan su contrato anterior. [Causa y comprobación](guides#guide=terraform-7.1&section=module-upgrade-current-contracts)
 diagnostics.condition_7: El upgrade-plan.json guardado no tiene release 2 y la suma actual para module.station; puede faltar, ser inválido, anterior al cambio de source o quedar desactualizado tras editar el archivo. [Causa y comprobación](guides#guide=terraform-7.1&section=module-upgrade-saved-contracts)
 diagnostics.condition_8: El upgrade-plan.json guardado no conserva release 1 para module.depot o no puede leerse; puede haberse generado con ambos módulos actualizados o desde otra configuración. [Causa y comprobación](guides#guide=terraform-7.1&section=module-upgrade-saved-contracts)
-diagnostics.condition_9: upgrade-plan.json no puede leerse o contiene acciones distintas de no-op; cambiar direcciones o contenido al actualizar el módulo puede introducir creaciones, cambios o reemplazos. [Causa y comprobación](guides#guide=terraform-7.1&section=module-upgrade-plan-actions)
+diagnostics.condition_9: El plan puede estar incompleto o contener direcciones o acciones distintas. Compara upgrade-plan.json con la lista original y comprueba si hay sustituciones o faltan entradas. [Causa y comprobación](guides#guide=terraform-7.1&section=module-upgrade-plan-actions)
 diagnostics.condition_10: El plan actual no terminó con código 0; pueden quedar salidas sin aplicar o drift, o errores de configuración, inicialización de módulo o proveedor impidieron ejecutarlo. [Causa y comprobación](guides#guide=terraform-7.1&section=module-upgrade-live-plan)

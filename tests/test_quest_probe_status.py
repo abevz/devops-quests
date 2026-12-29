@@ -58,6 +58,7 @@ case "$*" in
   "exec "*"nslookup "*) exit 0 ;;
   "exec "*"client-pod "*"wget "*) echo ledger-111 ;;
   "rollout status "*) exit 0 ;;
+  "get deployment relay -o json") echo "$RELAY"; exit "$STATUS" ;;
   "get deploy/route-worker "*) echo '{"spec":{"replicas":1},"status":{"readyReplicas":1}}' ;;
   "get pods -l app=quarantine "*) echo '{"items":[{"metadata":{"name":"bad"},"status":{"phase":"Running"}}]}' ;;
   "get pdb relay "*) echo '{"status":{"currentHealthy":2}}' ;;
@@ -116,6 +117,25 @@ def probe(tmp_path, level, stage, index, **env):
              "SERVICE_STATUS": "0", "HOST_STATUS": "0", "RESPONSE": "HTTP/1.1 404 Not Found\r\n\r\n", **env},
         capture_output=True, text=True, timeout=10,
     )
+
+
+@pytest.mark.parametrize("case", ["ready", "named-port", "zero", "missing-probe", "unavailable", "failed-get"])
+def test_021_rollout_requires_available_http_probed_replicas(tmp_path, case):
+    worker = {"name": "worker", "readinessProbe": {"httpGet": {"path": "/", "port": 8080}}}
+    if case == "missing-probe":
+        del worker["readinessProbe"]
+    if case == "named-port":
+        worker["ports"] = [{"name": "http", "containerPort": 8080}]
+        worker["readinessProbe"]["httpGet"]["port"] = "http"
+    replicas = 0 if case == "zero" else 1
+    relay = {
+        "spec": {"replicas": replicas, "template": {"spec": {"containers": [worker]}}},
+        "status": {"updatedReplicas": replicas, "availableReplicas": 0 if case == "unavailable" else replicas},
+    }
+    result = probe(tmp_path, 21, 0, 0, RELAY=json.dumps(relay), STATUS="7" if case == "failed-get" else "0")
+    success = case in {"ready", "named-port"}
+    assert (result.returncode == 0) == success
+    assert ("[DQ:condition_0]" in result.stdout + result.stderr) != success
 
 
 @pytest.mark.parametrize("level,stage,index,target,expected,marker", CASES)

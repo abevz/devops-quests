@@ -364,6 +364,48 @@ def run_shell(tmp_path, quest, index, *, response, stage=0, status=0, deployment
     return subprocess.run(['bash', '-c', 'set -euo pipefail\n' + objective(quest, index, stage)], cwd=tmp_path, env={**os.environ, 'PATH': str(bin_path) + ':' + os.environ['PATH'], 'DQ_TEST_RUNNING': running, 'DQ_TEST_STATUS': str(status)}, text=True, capture_output=True)
 
 
+@pytest.mark.parametrize('variant', ['reordered', 'empty', 'partial', 'duplicate', 'replacement', 'rewritten', 'wrong-ids'])
+def test_047_plan_and_live_outputs_retain_setup_inventory(tmp_path, variant):
+    import os
+
+    facts = tmp_path / 'facts'
+    facts.mkdir()
+    addresses = ['module.station.local_file.notice', 'module.depot.local_file.notice']
+    ids = {'station': 'north-id', 'depot': 'depot-id'}
+    (facts / 'original-addresses').write_text('\n'.join(addresses) + '\n')
+    (facts / 'original-ids.json').write_text(json.dumps(ids))
+    if variant == 'rewritten':
+        addresses[0] = 'module.other.local_file.notice'
+    if variant == 'wrong-ids':
+        ids['station'] = 'another-id'
+    (tmp_path / 'original-addresses').write_text('\n'.join(addresses) + '\n')
+    (tmp_path / 'original-ids.json').write_text(json.dumps(ids))
+    tofu = tmp_path / 'tofu'
+    tofu.write_text('#!/bin/sh\ncase "$*" in\n'
+                    '  "state list") cat original-addresses ;;\n'
+                    '  "output -json ids") cat original-ids.json ;;\n'
+                    '  *) exit 2 ;;\nesac\n')
+    tofu.chmod(0o700)
+    changes = [{'address': a, 'change': {'actions': ['no-op']}} for a in reversed(addresses)]
+    if variant == 'empty':
+        changes.clear()
+    elif variant == 'partial':
+        changes.pop()
+    elif variant == 'duplicate':
+        changes[1] = changes[0]
+    elif variant == 'replacement':
+        changes[0]['change']['actions'] = ['delete', 'create']
+    (tmp_path / 'upgrade-plan.json').write_text(json.dumps({'resource_changes': changes}))
+    for index, failed in [(0, {'rewritten'}), (1, {'wrong-ids'}),
+                          (4, {'empty', 'partial', 'duplicate', 'replacement', 'rewritten'})]:
+        check = objective('047', index).replace('/run/dq/facts/0/', 'facts/')
+        result = subprocess.run(
+            ['bash', '-c', 'set -euo pipefail\n' + check], cwd=tmp_path,
+            env={**os.environ, 'PATH': f"{tmp_path}:{os.environ['PATH']}"}, text=True, capture_output=True,
+        )
+        assert (result.returncode != 0) == (variant in failed), (index, result.stdout, result.stderr)
+
+
 @pytest.mark.parametrize('variant', ['reference', 'equivalent', 'wrong-release', 'wrong-checksum', 'wrong-depot', 'cli-failed'])
 def test_047_saved_release_contract_not_source_directory(tmp_path, variant):
     import hashlib

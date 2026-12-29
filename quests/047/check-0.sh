@@ -5,7 +5,9 @@ set +e
 (
 set -e
 failed=0
-if ! test -s original-addresses || ! diff -q <(tofu state list 2>/dev/null | sort) <(sort original-addresses 2>/dev/null) >/dev/null 2>&1; then
+original=/run/dq/facts/0/original-addresses
+if ! test -s "$original" || ! current=$(tofu state list 2>/dev/null | sort) ||
+   ! diff -q <(printf '%s\n' "$current") <(sort "$original") >/dev/null 2>&1; then
   printf '%s\n' 'tofu state list = original-addresses: ✗ [DQ:condition_0]'
   failed=1
 fi
@@ -15,7 +17,7 @@ exit "$failed"
 (
 set -e
 failed=0
-if ! tofu output -json ids 2>/dev/null | jq -e --slurpfile old original-ids.json '. == $old[0]' >/dev/null 2>&1; then
+if ! tofu output -json ids 2>/dev/null | jq -e --slurpfile old /run/dq/facts/0/original-ids.json '. == $old[0]' >/dev/null 2>&1; then
   printf '%s\n' 'tofu output -json ids = original-ids.json: ✗ [DQ:condition_1]'
   failed=1
 fi
@@ -65,8 +67,14 @@ exit "$failed"
 (
 set -e
 failed=0
-if ! jq -e 'all(.resource_changes[]; .change.actions==["no-op"])' upgrade-plan.json >/dev/null 2>&1; then
-  printf '%s\n' 'upgrade-plan.json resource_changes actions = ["no-op"]: ✗ [DQ:condition_9]'
+if ! jq -e --rawfile original /run/dq/facts/0/original-addresses '
+  ($original | split("\n") | map(select(length > 0)) | sort) as $addresses |
+  .resource_changes |
+  type == "array" and length > 0 and
+  (map(.address) | sort) == $addresses and
+  all(.[]; .change.actions == ["no-op"])
+' upgrade-plan.json >/dev/null 2>&1; then
+  printf '%s\n' 'The saved plan must retain every original resource with no-op: ✗ [DQ:condition_9]'
   failed=1
 fi
 exit "$failed"
