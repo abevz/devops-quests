@@ -19,7 +19,8 @@ brief: |-
     - Контрольная сумма `station` равна SHA-256 файла `~/quest/north.txt` на workstation.
   - Сохранённый план на workstation:
     - Путь: `~/quest/upgrade-plan.json`.
-    - Каждое действие ресурса — `no-op`.
+    - Версии и контрольная сумма в плане совпадают с выходным значением `contracts`.
+    - В плане перечислены ровно исходные ресурсы, для каждого указано действие `no-op`.
   - Согласованность инфраструктуры:
     - Нет ожидающих изменений инфраструктуры; код завершения подробного плана `0`.
 
@@ -50,16 +51,19 @@ hints.1.text: |-
     tofu show -json upgrade.plan > upgrade-plan.json
   ```
 
-  Проверьте сохранённый план и применяйте его, только если все действия с ресурсами имеют тип no-op.
+  Применяйте план, только если каждый исходный адрес встречается один раз с действием no-op и других адресов нет.
 
   ```sh
-  jq -e 'all(.resource_changes[]; .change.actions == ["no-op"])' upgrade-plan.json >/dev/null &&
+  jq -e --rawfile old /run/dq/facts/0/original-addresses '
+    (.resource_changes | map(.address) | sort) == ($old | split("\n") | map(select(length > 0)) | sort)
+    and all(.resource_changes[]; .change.actions == ["no-op"])
+  ' upgrade-plan.json >/dev/null &&
     tofu apply -input=false -no-color upgrade.plan
   ```
 hints.2.text: |-
   Проверьте результат из `~/quest` на workstation:
 
-  - `diff -u <(tofu state list | sort) <(sort original-addresses); tofu output -json ids | jq -e --slurpfile old original-ids.json '. == $old[0]'` — Нет различий в составе; сравнение ID печатает `true`.
+  - `diff -u <(tofu state list | sort) <(sort /run/dq/facts/0/original-addresses); tofu output -json ids | jq -e --slurpfile old /run/dq/facts/0/original-ids.json '. == $old[0]'` — Нет различий в составе; сравнение ID печатает `true`.
   - `cat north.txt depot.txt; tofu output -json contracts; sha256sum north.txt` — Файлы показывают `north-47` и `depot-47`; `station` сообщает версию `2` и показанную контрольную сумму, а `depot` — версию `1`.
   - `jq -r '.resource_changes[] | .address + " " + (.change.actions | join(","))' upgrade-plan.json; tofu plan -input=false -detailed-exitcode -no-color` — Каждое сохранённое действие — `no-op`; текущее планирование завершается с кодом `0` без изменений.
 
@@ -76,8 +80,7 @@ stages.0.objectives.1.text: Выходное значение `ids` сохран
 stages.0.objectives.2.text: На workstation `north.txt` содержит `north-47`; `depot.txt` содержит `depot-47`.
 stages.0.objectives.3.text: Вывод `contracts` сообщает версию `2` для `station` с SHA-256 файла `north.txt`
   на workstation и версию `1` для `depot`.
-stages.0.objectives.4.text: Файл `upgrade-plan.json` на workstation содержит только действия ресурсов
-  `no-op`.
+stages.0.objectives.4.text: Файл `upgrade-plan.json` на рабочей станции содержит ровно исходные ресурсы с действием `no-op` для каждого.
 stages.0.objectives.5.text: OpenTofu не сообщает об ожидающих изменениях инфраструктуры.
 diagnostics.condition_0: 'Текущие адреса state отличаются от original-addresses либо недоступны: могли измениться вызов модуля или адрес ресурса, добавиться ресурсы либо исчезнуть сохранённый список. [Причина и проверка](guides#guide=terraform-7.1&section=module-upgrade-addresses)'
 diagnostics.condition_1: 'Выход ids отличается от original-ids.json либо недоступен: могли измениться содержимое файлов или идентичность ресурсов, outputs ещё не применены либо сохранённый JSON отсутствует или некорректен. [Причина и проверка](guides#guide=terraform-7.1&section=module-upgrade-identities)'
@@ -88,5 +91,5 @@ diagnostics.condition_5: 'contracts.station.checksum не совпадает с 
 diagnostics.condition_6: 'contracts.depot.release не равен 1 либо недоступен: module.depot мог обновиться вместе с module.station либо конфигурация outputs не сохраняет прежний контракт. [Причина и проверка](guides#guide=terraform-7.1&section=module-upgrade-current-contracts)'
 diagnostics.condition_7: 'В сохранённом upgrade-plan.json для module.station нет release 2 и текущей контрольной суммы: план может отсутствовать, быть некорректен, создан до правки source либо устарел после изменения файла. [Причина и проверка](guides#guide=terraform-7.1&section=module-upgrade-saved-contracts)'
 diagnostics.condition_8: 'Сохранённый upgrade-plan.json не сохраняет release 1 для module.depot либо недоступен: он мог быть создан с обновлением обоих source или из другой конфигурации. [Причина и проверка](guides#guide=terraform-7.1&section=module-upgrade-saved-contracts)'
-diagnostics.condition_9: 'upgrade-plan.json недоступен либо содержит действия ресурсов помимо no-op: изменение адресов или содержимого при обновлении модуля может добавить создание, обновление или замену. [Причина и проверка](guides#guide=terraform-7.1&section=module-upgrade-plan-actions)'
+diagnostics.condition_9: План может быть неполным, а адреса или действия ресурсов могли измениться. Сопоставьте upgrade-plan.json с исходным списком и проверьте, нет ли замен или пропущенных записей. [Причина и проверка](guides#guide=terraform-7.1&section=module-upgrade-plan-actions)
 diagnostics.condition_10: 'Живой plan не завершился с кодом 0: могли остаться неприменённые outputs или drift либо ошибки конфигурации, инициализации модуля или провайдера помешали проверке. [Причина и проверка](guides#guide=terraform-7.1&section=module-upgrade-live-plan)'

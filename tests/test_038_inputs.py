@@ -28,16 +28,18 @@ def test_038_supplies_an_empty_inventory_override_without_the_answer(tmp_path):
 
 @pytest.mark.skipif(not shutil.which('ansible-playbook'), reason='Requires the Ansible executable')
 @pytest.mark.parametrize(
-    'group_vars,inventory_vars,expected',
+    'group_vars,inventory_vars,app2_vars,expected',
     [
-        ('route: north\n', '', True),
-        ('{}\n', '', False),
-        ('route: north\nplatform: shared\n', '', False),
-        ('{}\n', '\n[fleet:vars]\nroute=north\n', True),
+        ('route: north\n', '', '', True),
+        ('{}\n', '', '', False),
+        ('route: north\nplatform: shared\n', '', '', False),
+        ('{}\n', '\n[fleet:vars]\nroute=north\n', '', True),
+        ('route: north\n', '', 'route=retired', False),
+        ('route: north\n', '', 'platform=shared', False),
     ],
-    ids=['group-vars', 'unfixed', 'platform-override', 'inventory-vars'],
+    ids=['group-vars', 'unfixed', 'platform-override', 'inventory-vars', 'stale-app2', 'pinned-app2'],
 )
-def test_038_replays_saved_override_and_inherits_platform(tmp_path, group_vars, inventory_vars, expected):
+def test_038_replays_saved_override_and_inherits_platform(tmp_path, group_vars, inventory_vars, app2_vars, expected):
     quest = tmp_path / 'quest'
     quest.mkdir()
     env = {**os.environ, 'HOME': str(tmp_path), 'PYTHONPATH': str(ROOT)}
@@ -45,6 +47,8 @@ def test_038_replays_saved_override_and_inherits_platform(tmp_path, group_vars, 
     (quest / 'group_vars/fleet.yml').write_text(group_vars)
     (quest / 'inventory.ini').write_text(
         '[fleet]\napp1 ansible_host=app1.invalid ansible_port=2222 ansible_user=root\n'
+        f'app2 ansible_host=app2.invalid ansible_port=2222 ansible_user=root {app2_vars}\n'
+        'app3 ansible_host=app3.invalid ansible_port=2222 ansible_user=root\n'
         + inventory_vars
     )
     before = {path: path.read_bytes() for path in quest.rglob('*') if path.is_file()}
