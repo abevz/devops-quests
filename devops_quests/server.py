@@ -75,6 +75,7 @@ def make_app(
                 public = request.path in {
                     prefix + "/",
                     prefix + "/interview",
+                    prefix + "/incidents",
                     prefix + "/profile",
                     prefix + "/guides",
                     prefix + "/labs",
@@ -183,6 +184,7 @@ def make_app(
             "controls.mjs",
             "diagnostics.mjs",
             "interview.mjs",
+            "incidents.mjs",
             "navigation.mjs",
             "play.mjs",
             "reference.mjs",
@@ -406,6 +408,9 @@ def make_app(
         )
         return web.json_response(result)
 
+    async def incident_review(request):
+        return web.json_response(catalog.incident_review(int(request.match_info["number"])))
+
     async def briefing(request):
         number = int(request.match_info["number"])
         result = catalog.briefing(number)
@@ -580,6 +585,8 @@ def make_app(
     app.router.add_get(prefix + "/guide/{name}", guide)
     app.router.add_get(prefix + "/api/guide/{name}", guide_content)
     app.router.add_get(prefix + "/interview", index)
+    app.router.add_get(prefix + "/incidents", index)
+    app.router.add_get(prefix + "/api/incidents/{number:\\d+}", incident_review)
     app.router.add_get(prefix + "/profile", index)
     app.router.add_get(prefix + "/guides", index)
     app.router.add_get(prefix + "/labs", index)

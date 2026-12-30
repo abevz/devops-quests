@@ -189,6 +189,60 @@ objective name cannot say what is missing.
 solution would fail, do not bend the objective text to the check; list it under
 "Rigid checks" in the PR for a check fix.
 
+## Public incident template
+
+Use the ordinary quest layout, hints, stages, checks and solution. Append a fresh
+level ID to `levels.yaml` and preserve existing IDs and unlock order. Keep the
+standard track and difficulty. The Public incidents section selects implemented
+quests with this optional block in `quests/<NNN>/quest.yaml`.
+
+```yaml
+incident:
+  company: Example Transit
+  date: "2024-02-29"
+  source: https://example.org/report
+```
+
+Replace the fictional example with the reporting organization, the incident date
+(quoted ISO calendar date) and the original HTTPS postmortem. Keep these fields
+out of `levels.yaml`. The catalog sends level metadata before any reveal.
+Use neutral names for the level skill and quest title. Write the observable
+symptom in the level story. Keep the brief, stage text, objectives, initial
+events and bay files free of spoilers. State what success looks like (principles
+3 and 4). Save diagnosis and verification help for the hint ladder (1, 2 and 5).
+
+Add these keys to each `quests/<NNN>/i18n/{en,ru,pl,de,es}.yaml` alongside
+the normal quest messages. The sample describes a fictional queue exercise.
+
+```yaml
+incident.scope: Work on the station queue only. Preserve every message.
+incident.model: Two local consumers share a queue on one workstation.
+incident.limits: One display represents the fleet. Traffic stays constant.
+incident.cause: One consumer stopped reading and the backlog grew.
+incident.evidence: The second consumer has no acknowledgements while the queue grows.
+incident.excluded: Events arrive on time, ruling out delays at the producer.
+incident.containment: Start a standby consumer and confirm that the backlog shrinks.
+incident.prevention: Alert on the age of the oldest message and on stalled consumers.
+```
+
+In `debrief`, distinguish the reported sequence and response from observations
+in the bay. Map each simulated component to the original. Explain any invented
+thresholds, missing failure modes and differences in scale. Say which alternative
+the observations rule out and why a temporary recovery might fail again.
+
+Open `incidents` under the installation base with a synthetic account. Check
+both Investigate and Study card. Only the latter should show the source, model
+and limitations on entry. An explicit reveal and a passed attempt offer the same
+five reference answers. A learner may write notes before comparing. Keep notes
+and self-assessment in memory, separate from hints, score and progress.
+Opening a scenario here defaults to free choice. Its completion uses the existing
+level ID and does not unlock the campaign.
+
+Verify the empty catalog and a synthetic scenario with
+`tests/test_public_incidents.py` and `tests/incidents.test.mjs`. For a new
+scenario, also prove the initial fault, a rejected shortcut, the working solution
+and a clean repeat on its isolated sandbox.
+
 ## Before opening a quest PR
 
 - Cite the relevant principle numbers and identify the learner-facing change.

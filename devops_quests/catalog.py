@@ -2,7 +2,9 @@
 
 import json
 import re
+from datetime import date
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import yaml
 
@@ -23,6 +25,28 @@ ROOT = (
 )
 BANDS = ("basics", "medium", "complex", "expert")
 TRACKS = ("Kubernetes", "Ansible", "OpenTofu", "Platform", "Boss")
+INCIDENT_QUESTIONS = ("cause", "evidence", "excluded", "containment", "prevention")
+INCIDENT_KEYS = tuple(
+    f"incident.{name}" for name in ("scope", "model", "limits", *INCIDENT_QUESTIONS)
+)
+
+
+def validate_incident(item):
+    """Publication metadata lives in quest.yaml, never in the blind level list."""
+    if not isinstance(item, dict) or set(item) != {"company", "date", "source"}:
+        raise ValueError("Expected incident company, date and source")
+    if not all(isinstance(value, str) and value.strip() for value in item.values()):
+        raise ValueError("Incident metadata must use nonempty strings")
+    if date.fromisoformat(item["date"]).isoformat() != item["date"]:
+        raise ValueError("Expected incident date YYYY-MM-DD")
+    url = urlsplit(item["source"])
+    if (
+        url.scheme != "https"
+        or not url.hostname
+        or url.username is not None
+        or re.search(r"[\\\s\x00-\x1f]", item["source"])
+    ):
+        raise ValueError("Expected an HTTPS incident source without credentials")
 
 
 def public_reference(text):
@@ -107,19 +131,39 @@ class Catalog:
                         if "keep" in goal and type(goal["keep"]) is not bool:
                             raise ValueError(f"Quest {number}: objective keep must be boolean")
                 self.messages[number] = read_resources(path / "i18n")
+                if "incident" in self.quests[number]:
+                    validate_incident(self.quests[number]["incident"])
+                    for key in INCIDENT_KEYS:
+                        self.text(number, key)
 
     def text(self, number, key):
         return Resources.values(self.messages[number], key)
 
     def public_levels(self):
-        return [
-            dict(
+        levels = []
+        for level in self.levels:
+            row = dict(
                 level,
                 skill=Resources.values(self.level_messages, level["skill"]),
                 story=Resources.values(self.level_messages, level["story"]),
             )
-            for level in self.levels
-        ]
+            if "incident" in self.quests.get(level["id"], {}):
+                row["incident"] = {"scope": self.text(level["id"], "incident.scope")}
+            levels.append(row)
+        return levels
+
+    def incident_review(self, number):
+        """Only for an explicit reveal or a passed attempt. No executable assets."""
+        if "incident" not in self.quests.get(number, {}):
+            raise ValueError("error.level")
+        return {
+            **self.quests[number]["incident"],
+            "model": self.text(number, "incident.model"),
+            "limits": self.text(number, "incident.limits"),
+            "answers": {
+                name: self.text(number, f"incident.{name}") for name in INCIDENT_QUESTIONS
+            },
+        }
 
     def guide(self, name):
         item = self.guides[name]
@@ -230,6 +274,13 @@ class Catalog:
         }
         for key in ("title", "brief"):
             result[key] = self.text(number, quest[key])
+        if "incident" in quest:
+            result["incident"] = {
+                "symptom": Resources.values(self.level_messages, self.by_id[number]["story"]),
+                "scope": self.text(number, "incident.scope"),
+            }
+            if debrief:
+                result["incident"]["review"] = self.incident_review(number)
         result["stages"] = [
             {
                 "brief": self.text(number, stage["brief"]),

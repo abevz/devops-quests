@@ -29,7 +29,7 @@ details see [ARCHITECTURE.md](ARCHITECTURE.md), [BOUNDARIES.md](BOUNDARIES.md),
 ## Frontend (`web/`)
 
 - Shell & styles: `web/index.html`, `web/styles.css`, `web/app.js`.
-- ES modules (unit-tested with `npm test`): `play.mjs`, `interview.mjs`,
+- ES modules (unit-tested with `npm test`): `play.mjs`, `incidents.mjs`, `interview.mjs`,
   `navigation.mjs`, `locale.mjs`, `diagnostics.mjs`, `diagrams.mjs`,
   `markdown.mjs`, `reference.mjs`, `controls.mjs`, `score-preview.mjs`.
 - Bundled vendor outputs: `npm run build` compiles `web/terminal.js`,
@@ -81,6 +81,7 @@ runs in PR CI):
 | Quest `<NNN>` (`quests/<NNN>/`, `levels.yaml`, `solutions/<NNN>/`) | Every file from `grep -rlE '\b0*<N>\b' tests/` + `tests/test_i18n.py tests/test_quest_presentation.py tests/test_stage_check_invariant.py tests/test_*_locale.py` |
 | Shared checker (`dq_check.py`) | `tests/test_check_helper.py tests/test_check_helper_remaining.py tests/test_check_failure_output.py tests/test_diagnostic_feedback.py` |
 | Backend API / auth / store (`server.py`, `store.py`, `engine.py`) | `tests/test_core.py tests/test_accounts.py tests/test_backup_progress.py tests/test_play_modes.py tests/test_ux_integration.py` |
+| [Public incidents](quest-authoring.md#public-incident-template) (catalog, reveal, self-assessment) | `tests/test_public_incidents.py tests/test_curriculum.py tests/test_i18n.py` + `npm test` |
 | Runtime / kind / platform / terminal (`runtime.py`, `owned_kind.py`, `platform.py`, `terminal.py`) | `tests/test_runtime_regressions.py tests/test_owned_kind.py tests/test_platform_startup.py tests/test_terminal.py tests/test_security_profile.py` |
 | Labs (`labs.py`, `lab_runtime.py`, `labs/`) | `tests/test_labs.py tests/test_lab_runtime.py tests/test_lab_content.py` |
 | Guides / Interview / i18n (`locales/`, `docs/guide-*`, `docs/interview-topics.yaml`) | `tests/test_guide.py tests/test_i18n.py tests/test_curriculum.py tests/test_*_locale.py` + `npm test` |

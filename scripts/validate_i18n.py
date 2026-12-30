@@ -9,7 +9,7 @@ from pathlib import Path
 
 import yaml
 
-from devops_quests.catalog import ROOT, public_guide_texts
+from devops_quests.catalog import INCIDENT_KEYS, ROOT, public_guide_texts, validate_incident
 from devops_quests.code_translation import (
     LATIN_TOKEN,
     code_tokens,
@@ -51,6 +51,9 @@ def quest_keys(quest):
         quest["debrief"],
         *quest["phrases"],
     }
+    if "incident" in quest:
+        validate_incident(quest["incident"])
+        keys.update(INCIDENT_KEYS)
     for question in quest.get("questions", []):
         keys.update(
             [question]
@@ -426,7 +429,7 @@ def audit(root=ROOT):
                             "error": "missing_english_reference",
                         }
                     )
-        except (KeyError, TypeError) as error:
+        except (KeyError, TypeError, ValueError) as error:
             errors.append(
                 {
                     "quest": str(path.relative_to(root)),

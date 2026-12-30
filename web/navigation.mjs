@@ -19,6 +19,7 @@ export const saveCollapsed = (key, value, access) => (storageSet(key, value ? "1
 
 const paths = {
   map: "M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z",
+  incidents: "M2 12h5l3-9 4 18 3-9h5",
   bay: "M3 4h18v16H3z M6 8l4 4-4 4 M13 16h5",
   guides: "M12 5C9 3 5 3 2 4v15c3-1 7-1 10 1 3-2 7-2 10-1V4c-3-1-7-1-10 1z M12 5v15",
   labs: "M9 3h6 M10 3v7l-6 9a1 1 0 0 0 1 2h14a1 1 0 0 0 1-2l-6-9V3 M8 14h8",
