@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/abevz/devops-quests/actions/workflows/ci.yml/badge.svg)](https://github.com/abevz/devops-quests/actions/workflows/ci.yml)
 
-A self-hosted hobby project for practising DevOps incidents in real, isolated sandboxes, with 130 quests, Guides and persistent Labs. No cloud account is required.
+A self-hosted hobby project for practising DevOps incidents in real, isolated sandboxes, with 131 quests, Guides and persistent Labs. No cloud account is required.
 
 **Security:** The web terminal is a remote shell inside sandboxes. Run locally or on a trusted network behind TLS and authentication. The backend controls Docker with host-administrator privileges; this is not a public multi-tenant service.
 
@@ -12,11 +12,11 @@ A self-hosted hobby project for practising DevOps incidents in real, isolated sa
 
 ## What's inside
 
-The [catalog](levels.yaml) contains **130 quests** across four difficulty bands:
+The [catalog](levels.yaml) contains **131 quests** across four difficulty bands:
 
 | Track | Quests | Examples |
 | --- | ---: | --- |
-| Kubernetes | 47 | Workloads, networking, storage, Helm upgrades and release diagnosis |
+| Kubernetes | 48 | Workloads, networking, storage, Helm upgrades and release diagnosis |
 | Ansible | 23 | Inventory, permissions, handlers and SSH targets |
 | OpenTofu | 24 | Modules, state, dependencies and local providers |
 | Platform | 23 | GitOps with Gitea/Argo CD, registries and Vault |

@@ -9,7 +9,7 @@ import re
 
 import pytest
 
-from devops_quests.catalog import Catalog
+from devops_quests.catalog import RELEASED, Catalog
 
 GUIDE_LINK = re.compile(
     r"\[[^\]\n]+\]\(guides#guide=([a-z0-9.-]+)&section=([a-z][a-z0-9-]*)\)"
@@ -24,7 +24,7 @@ def catalog():
     return Catalog()
 
 
-@pytest.mark.parametrize("quest", range(1, 131))
+@pytest.mark.parametrize("quest", RELEASED)
 def test_each_migrated_condition_has_a_localized_explanation_and_guide(catalog, quest):
     markers = set()
     for stage in catalog.quests[quest]["stages"]:
