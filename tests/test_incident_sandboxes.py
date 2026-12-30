@@ -75,3 +75,35 @@ def test_zalando_dns_recovery(catalog):
                 assert "[DQ:probe_0_0]" in execute(check, False)
                 execute(f"mv saved {name}")
             execute(check)
+
+
+def test_openai_api_cache_and_cost(tmp_path, catalog):
+    assert catalog.quests[132]["incident"]["company"] == "OpenAI"
+    rows = local_run(tmp_path, 132, "python3 -I fleet.py")
+    assert len(rows) == 8 and rows[-1] == "stopped: discovery failed"
+    assert all("cost=4/16 rejected=0 samples=2/2" in line for line in rows[:4])
+    assert all("planned=64 telemetry.LIST=3 cost=24/16" in line for line in rows[4:7])
+    assert all("service=1 rollback=0" in line for line in rows[4:6])
+    assert "service=0 rollback=0" in rows[6]
+
+
+@sandbox
+def test_openai_api_recovery(catalog):
+    for _ in range(2):
+        with bay(catalog, 132) as (execute, check, solve):
+            assert "service=0 rollback=0" in execute(check, False)
+            execute("touch pause")
+            paused = execute(check, False)
+            assert "samples=0/8" in paused and "service=1 rollback=1" in paused
+            assert "[DQ:probe_0_1]" in paused
+            assert "[DQ:probe_0_0]" not in paused and "[DQ:probe_0_2]" not in paused
+            execute(solve)
+            assert "samples=8/8 address=green service=1 rollback=1" in execute(check)
+            execute("""echo '{"scope":"assigned","shards":4,"period":2}' > collector.json""")
+            assert "[DQ:probe_0_1]" in execute(check, False)
+            execute("""echo '{"scope":"full","shards":2,"period":1}' > collector.json""")
+            assert "[DQ:probe_0_2]" in execute(check, False)
+            execute("""echo '{"scope":"full","shards":1,"period":1}' > collector.json""")
+            execute(check)
+            execute("""echo '{"scope":"full","shards":999,"period":1}' > collector.json""")
+            execute(check, False)
