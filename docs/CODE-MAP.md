@@ -38,7 +38,7 @@ details see [ARCHITECTURE.md](ARCHITECTURE.md), [BOUNDARIES.md](BOUNDARIES.md),
 
 ## Curriculum, Quests, Labs & Localization
 
-- `levels.yaml`: master catalog of all 132 quests across Kubernetes, Ansible,
+- `levels.yaml`: master catalog of all 133 quests across Kubernetes, Ansible,
   OpenTofu, Platform, and Boss tracks.
 - `quests/<NNN>/`: per-quest directory containing `quest.yaml`, `brief.md`,
   `teardown.md`, `setup-*.sh`, `check-*.sh`, and `i18n/{de,en,es,pl,ru}.yaml`.
