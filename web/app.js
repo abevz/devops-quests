@@ -16,6 +16,7 @@ import {
 import { keySequence } from "./controls.mjs";
 import { checkFeedback, conditionKeys, showProbeReason } from "./diagnostics.mjs";
 import { filterInterview, interviewTopics } from "./interview.mjs";
+import { incidentDraft, incidentRows, incidentViews } from "./incidents.mjs";
 import { formatDuration, metricRows } from "./metrics.mjs";
 import { difficultyBreakdown, reviewRows, trackBreakdown } from "./profile-stats.mjs";
 import { scoreBreakdown } from "./score-preview.mjs";
@@ -106,10 +107,23 @@ function renderDiagnosticMessages(failure, messages, parent, keys, feedback) {
 // Polling refreshes the bay every few seconds; see renderWhenChanged in play.mjs.
 const renderIfChanged = (node, inputs, render) =>
   renderWhenChanged(node, [i18n.language, contentLanguage(), inputs], render);
+const incidents = incidentViews({ el, elc, t, block, api, notify });
+let runNotes;
+function clearIncidentNotes() {
+  runNotes = null;
+  if (preview?.quest.incident) {
+    preview = null;
+    if (state && !$("preview").hidden) screen("incidents");
+  }
+  for (const id of ["preview-incident", "active-incident", "finished-incident"]) {
+    $(id).replaceChildren();
+    delete $(id).dataset.renderKey;
+  }
+}
 function translationControls() {
   contentLabels();
   document.querySelector("footer").textContent = [t("footer.caption"), i18n.translationNotice(readingTranslation)].filter(Boolean).join(" · ");
-  for (const id of ["bay-translate", "preview-translate", "interview-translate"]) {
+  for (const id of ["bay-translate", "preview-translate", "interview-translate", "incidents-translate"]) {
     const button = $(id);
     button.hidden = i18n.translation === "none" || i18n.translation === i18n.language;
     button.textContent = t(readingTranslation ? "language.main" : "language.translate", {
@@ -125,7 +139,10 @@ function toggleReading() {
   readingTranslation = !readingTranslation;
   translationControls();
   if (preview) renderPreview();
-  if (state) renderQuest();
+  if (state) {
+    renderIncidents();
+    renderQuest();
+  }
   if (interviewData) renderInterview();
   if (guideData) renderGuide();
 }
@@ -361,18 +378,19 @@ function screen(id) {
   if (agentConnection && ((agentConnection.kind === "quest" ? "bay" : "labs") !== id)) clearAgent();
   closeNavigation();
   window.scrollTo(0, 0);
+  const section = id === "preview" ? preview.section : id;
   for (const link of document.querySelectorAll("[data-screen]")) {
-    if (link.dataset.screen === (id === "preview" ? "map" : id)) link.setAttribute("aria-current", "page");
+    if (link.dataset.screen === section) link.setAttribute("aria-current", "page");
     else link.removeAttribute("aria-current");
   }
-  for (const item of ["login", "map", "bay", "interview", "preview", "profile", "guides", "labs"])
+  for (const item of ["login", "map", "bay", "interview", "incidents", "preview", "profile", "guides", "labs"])
     $(item).hidden = item !== id;
   document.body.classList.toggle("quest-active", id === "bay");
   if (id === "bay" && state) renderQuest();
   if (id === "labs") renderLabs();
   if (id === "bay" || id === "labs") setTimeout(() => fit?.fit(), 100);
   if (!routing && id !== "login") {
-    const path = { guides: "guides", labs: "labs", interview: "interview", profile: "profile" }[id] ?? "";
+    const path = ["guides", "labs", "interview", "incidents", "profile"].includes(section) ? section : "";
     const url = new URL(path, base);
     if (id === "guides" && !$("guide-reader").hidden && guideData) {
       const fragment = new URLSearchParams({ guide: guideData.id });
@@ -381,7 +399,7 @@ function screen(id) {
     }
     if (id === "labs" && selectedLab) url.hash = "lab=" + selectedLab;
     if (id === "bay") url.hash = "quest";
-    if (id === "preview") url.hash = "briefing=" + preview.quest.id;
+    if (id === "preview") url.hash = "briefing=" + preview.quest.id + (preview.study ? "&study=1" : "");
     if (url.href !== location.href) history.pushState(null, "", url);
   }
 }
@@ -424,6 +442,7 @@ $("logout").onclick = () =>
     clearAgent();
     await api("logout", {});
     state = null;
+    clearIncidentNotes();
     clearProfileStats();
     clearMetrics();
     updateInfo = null;
@@ -467,6 +486,7 @@ navigate("guides-nav", async () => {
   screen("guides");
 });
 navigate("map-tab", () => screen("map"));
+navigate("incidents-nav", () => screen("incidents"));
 navigate("quest-tab", () => screen("bay"));
 navigate("active-workspace", async () => {
   if (state?.run?.status === "active") screen("bay");
@@ -522,7 +542,12 @@ async function route() {
     const fragment = new URLSearchParams(location.hash.slice(1));
     const path = location.pathname.slice(base.pathname.length);
     if (fragment.has("guide")) await openGuide(fragment.get("guide"), fragment.get("section"));
-    else if (fragment.has("briefing")) await openBriefing(Number(fragment.get("briefing")));
+    else if (path === "incidents") {
+      const number = Number(fragment.get("briefing"));
+      if (state.levels.some((level) => level.id === number && level.incident))
+        await openIncident(number, fragment.get("study") === "1");
+      else screen("incidents");
+    } else if (fragment.has("briefing")) await openBriefing(Number(fragment.get("briefing")));
     else if (location.hash === "#quest") screen("bay");
     else if (path === "labs" || fragment.has("lab")) {
       selectedLab = state.labs.find((lab) => lab.id === fragment.get("lab"))?.id;
@@ -560,7 +585,8 @@ $("scoring-nav").onclick = () => {
     $("scoring-content").append(el("p", t(key, { ...state.scoring, minutes: state.scoring.fast_seconds / 60 })));
   $("scoring-modal").showModal();
 };
-$("profile-back").onclick = $("preview-back").onclick = () => screen("map");
+$("profile-back").onclick = () => screen("map");
+$("preview-back").onclick = () => screen(preview.section);
 async function showProfile() {
   if (!state) return screen("login");
   const { csrf, user } = state;
@@ -741,14 +767,26 @@ $("cancel-password-reset").onclick = () => {
   $("reset-password-form").reset();
   $("reset-password-form").hidden = true;
 };
-async function openBriefing(number, mode = filters.mode, track = filters.path) {
+function openIncident(number, study) {
+  return openBriefing(number, "free", undefined, "incidents", study);
+}
+async function openBriefing(number, mode = filters.mode, track = filters.path, section = "map", study = false) {
   try {
+    const session = state.csrf;
+    const quest = await api("briefing/" + number);
+    const review = study ? await api("incidents/" + number) : null;
+    if (state?.csrf !== session) return;
     preview = {
-      quest: await api("briefing/" + number),
+      quest,
+      section,
+      study,
+      draft: quest.incident ? incidentDraft(review) : null,
       mode,
       track,
       minutes: Number($("exam-minutes").value),
     };
+    delete $("preview-incident").dataset.renderKey;
+    delete $("preview-hints").dataset.renderKey;
     readingTranslation = false;
     translationControls();
     renderPreview();
@@ -760,6 +798,11 @@ async function openBriefing(number, mode = filters.mode, track = filters.path) {
 function renderPreview() {
   if (!preview) return;
   const q = preview.quest;
+  $("preview-back").textContent = t("nav." + preview.section);
+  $("preview-incident").hidden = !q.incident;
+  renderIfChanged($("preview-incident"), [q.id, preview.mode === "exam"], (node) => {
+    if (q.incident) incidents.panel(node, q, preview.draft, preview.mode === "exam");
+  });
   $("preview-title").replaceChildren(el("span", "#" + q.id));
   block(q.title, $("preview-title"));
   $("preview-mode").textContent = t("mode." + preview.mode) + (preview.mode === "track" ? " · " + preview.track : "");
@@ -818,7 +861,8 @@ function renderPreview() {
   );
   $("preview-hint").hidden = !hintView.showReveal;
   $("preview-hint").disabled = hintView.revealDisabled;
-  renderHints(q.hints, $("preview-hints"));
+  const hints = q.incident && preview.mode === "exam" ? [] : q.hints;
+  renderIfChanged($("preview-hints"), [q.id, hints], (node) => renderHints(hints, node, preview.draft));
   const level = state.levels.find((item) => item.id === q.id);
   const eligible =
     preview.mode === "exam"
@@ -855,12 +899,15 @@ $("preview-play-mode").onchange = () => {
 };
 $("preview-run").onclick = () =>
   action(async () => {
-    await api("start", {
-      level: preview.quest.id,
-      mode: preview.mode,
-      track: preview.mode === "track" ? preview.track : undefined,
-      minutes: preview.minutes,
+    const launched = preview;
+    const run = await api("start", {
+      level: launched.quest.id,
+      mode: launched.mode,
+      track: launched.mode === "track" ? launched.track : undefined,
+      minutes: launched.minutes,
     });
+    if (launched.draft) runNotes = { id: run.id, draft: launched.draft };
+    $("preview-incident").replaceChildren();
     preview = null;
     await refresh();
     screen("bay");
@@ -882,12 +929,22 @@ $("preview-hint").onclick = async () => {
   if (!preview) return;
   await action(async () => {
     preview.quest = await api("briefing/" + preview.quest.id + "/hint", { confirmed: true });
+    if (preview.draft) preview.draft.showHints = true;
     renderPreview();
   });
   if (preview) renderPreview();
 };
-function renderHints(hints, node) {
+function renderHints(hints, node, draft) {
   node.replaceChildren();
+  if (draft && hints.length && !draft.showHints) {
+    const show = el("button", t("incident.hints"));
+    show.onclick = () => {
+      draft.showHints = true;
+      renderHints(hints, node, draft);
+    };
+    node.append(show);
+    return;
+  }
   for (const [index, hint] of hints.entries()) {
     const box = el("div", undefined, "hint");
     block(hint.text, box);
@@ -940,7 +997,10 @@ $("reset").onclick = () => {
   clearAgent();
   return action(() => api("reset", {}));
 };
-$("hint").onclick = () => action(() => api("hint", {}));
+$("hint").onclick = () => action(async () => {
+  await api("hint", {});
+  if (runNotes) runNotes.draft.showHints = true;
+});
 function renderQuestions(questions, parent, completed) {
   for (const question of questions) {
     const card = el("section", undefined, "interview-question");
@@ -1034,7 +1094,16 @@ async function loadInterview() {
   }
   renderInterview();
 }
+function renderIncidents() {
+  const rows = incidentRows(state);
+  $("incident-count").textContent = t("incident.count", {
+    done: rows.filter((row) => row.passed).length,
+    total: rows.length,
+  });
+  renderIfChanged($("incident-list"), rows, (node) => incidents.list(node, rows, openIncident));
+}
 function renderMap() {
+  renderIncidents();
   document.querySelector('[data-i18n="map.subtitle"]').textContent = t("map.subtitle", {
     count: state.levels.filter((x) => x.implemented).length,
     bands: 4,
@@ -1159,14 +1228,15 @@ function renderQuest() {
   if ($("bay-finished-message").textContent !== finishedMessage)
     $("bay-finished-message").textContent = finishedMessage;
   $("bay-breakdown").textContent = r?.score_details ? t("scoring.breakdown", r.score_details) : "";
-  $("bay-replay").onclick = () => openBriefing(r.level, r.mode, r.route || q.track);
+  $("bay-back").textContent = t(q?.incident ? "nav.incidents" : "quest.back_to_map");
+  $("bay-replay").onclick = () => openBriefing(r.level, r.mode, r.route || q.track, q.incident ? "incidents" : "map");
   for (const id of ["check", "reset", "stop"]) $(id).disabled = !view.active;
   if (!view.active) {
     $("topology").replaceChildren();
     if (terminalKind === "quest") disposeTerminals();
   }
   if (terminalKind === "quest") $("shared-terminal").hidden = !view.showTerminal;
-  $("debrief").hidden = r?.status !== "passed";
+  renderRunIncident(r, q, view);
   if (!r || !q) return;
   const active = view.active;
   $("hint-status").hidden = !r.hints;
@@ -1191,9 +1261,8 @@ function renderQuest() {
   for (const id of ["check", "reset", "stop"]) $(id).disabled = !active;
   $("hint-box").hidden = r.mode === "exam" || !active;
   $("hint").disabled = r.hints >= state.scoring.hint_limit;
-  renderIfChanged($("hints"), [q.id, q.hints], (node) => renderHints(q.hints, node));
+  renderIfChanged($("hints"), [r.id, q.hints], (node) => renderHints(q.hints, node, runNotes?.draft));
   renderIfChanged($("events"), [q.id, r.stage, r.events], (node) => renderEvents(q, r, node));
-  $("debrief").hidden = r.status !== "passed";
   renderIfChanged(
     $("debrief"),
     [q.id, r.status, r.score, r.hints, r.resets, r.started, r.ended, r.mode, r.score_details, r.commands],
@@ -1207,6 +1276,21 @@ function renderQuest() {
   renderIfChanged($("bay-facts"), [q.id, q.facts], () => renderFacts(q.facts));
   renderIfChanged($("check-feedback"), [r.id, r.stage, lastCheck], () => renderCheckFeedback(r, q));
   tick();
+}
+function renderRunIncident(run, quest, view) {
+  const passed = run?.status === "passed";
+  if (runNotes?.id !== run?.id) runNotes = null;
+  if (quest?.incident) runNotes ??= { id: run.id, draft: incidentDraft() };
+  $("debrief").hidden = !passed || (!!quest?.incident && !runNotes.draft.revealed);
+  for (const [id, visible] of [["active-incident", view.active], ["finished-incident", passed]]) {
+    const host = $(id);
+    host.hidden = !quest?.incident || !visible;
+    renderIfChanged(host, host.hidden ? null : run.id, (node) => {
+      if (!host.hidden) incidents.panel(node, quest, runNotes.draft, run.mode === "exam", () => {
+        if (passed) $("debrief").hidden = false;
+      });
+    });
+  }
 }
 function renderObjectiveList(items, node) {
   for (const { text, status, failure } of items) {
@@ -1302,7 +1386,7 @@ function renderDebrief(q, r) {
     $("debrief").append(el("h3", t("trace.title")), el("pre", r.commands.join("\n") || t("trace.empty"), "commands"));
   }
 }
-$("bay-back").onclick = () => screen("map");
+$("bay-back").onclick = () => screen(state.quest?.incident ? "incidents" : "map");
 function renderFacts(facts, node = $("bay-facts")) {
   node.replaceChildren(
     elc("p", "facts.network"),
@@ -1602,6 +1686,7 @@ async function refresh() {
     state = await api("state");
     if (previousSession !== state.csrf) {
       clearAgent();
+      clearIncidentNotes();
       clearProfileStats();
     }
     if (agentConnection && !agentIsLive(agentConnection)) clearAgent();
@@ -1630,6 +1715,7 @@ async function refresh() {
   } catch (e) {
     if (!state || e.status === 401) {
       state = null;
+      clearIncidentNotes();
       clearAgent();
       clearProfileStats();
       clearMetrics();
