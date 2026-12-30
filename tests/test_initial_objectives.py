@@ -12,7 +12,7 @@ import threading
 
 import pytest
 
-from devops_quests.catalog import ROOT, Catalog
+from devops_quests.catalog import RELEASED, ROOT, Catalog
 from devops_quests.engine import Engine
 from devops_quests.runtime import Runtime
 from devops_quests.store import Store
@@ -84,7 +84,7 @@ def initial_catalog():
 
 
 @pytest.mark.skipif(os.environ.get('DQ_INTEGRATION') != '1', reason='Explicit local sandbox opt-in required')
-@pytest.mark.parametrize('number', range(1, 131))
+@pytest.mark.parametrize('number', RELEASED)
 async def test_initial_objectives(number, initial_catalog, tmp_path):
     catalog = initial_catalog
     runtime = Runtime(ROOT / '.state/runtime')

@@ -46,7 +46,8 @@ def test_interview_bank_lists_all_questions_and_marks_quest_completion():
 
 def test_book_map_resolves_to_playable_topics_and_original_oral_questions():
     catalog = Catalog()
-    assert set(catalog.quests) == set(range(1, 131))
+    assert set(range(1, 131)) <= set(catalog.quests)
+    assert all(quest.get("incident") for level, quest in catalog.quests.items() if level > 130)
     coverage = yaml.safe_load((ROOT / "docs/book-coverage.yaml").read_text())
     assert [row["chapter"] for row in coverage["chapters"]] == list(range(1, 19))
     theory = {topic["id"] for topic in catalog.interview_topics}
