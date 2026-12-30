@@ -1,8 +1,11 @@
 """Public incidents use the same immutable probes in the bay and in automated checks."""
+import hashlib
+import json
 import os
 import secrets
 import shlex
 import subprocess
+import time
 from contextlib import contextmanager
 
 import pytest
@@ -107,3 +110,81 @@ def test_openai_api_recovery(catalog):
             execute(check)
             execute("""echo '{"scope":"full","shards":999,"period":1}' > collector.json""")
             execute(check, False)
+
+
+def test_datadog_boot_vs_restart(tmp_path, catalog):
+    assert catalog.quests[133]["incident"]["company"] == "Datadog"
+    rows = local_run(tmp_path, 133, "python3 -I paths.py")
+    assert rows[0].startswith("boot:networkd->cni peers=2/2")
+    assert rows[1].startswith("restart:networkd peers=0/2")
+    assert rows[1].split("routes=")[1] == rows[2].split("routes=")[1]
+    assert all("peers=0/2" in line for line in rows[2:])
+
+
+def host_routes(*, exclude_bridge=None):
+    # Keep host addresses out of assertion output. Exclude expiring timers.
+    records = []
+    for family in ("-4", "-6"):
+        routes = subprocess.check_output(
+            ["ip", "-j", family, "route", "show", "table", "all"], timeout=5
+        )
+        for route in json.loads(routes):
+            if exclude_bridge and route.get("dev") == exclude_bridge:
+                continue
+            route.pop("expires", None)
+            records.append(family + json.dumps(route, sort_keys=True))
+    assert records
+    return hashlib.sha256("\n".join(sorted(records)).encode()).hexdigest()
+
+
+def stable_bay_routes():
+    # IPv6 address detection can add local veth routes after Docker reports ready.
+    # Require a quiet baseline before probing, never retry a mismatch after a probe.
+    start = quiet_since = time.monotonic()
+    previous = host_routes()
+    while time.monotonic() - start < 15:
+        time.sleep(0.25)
+        current = host_routes()
+        if current != previous:
+            previous = current
+            quiet_since = time.monotonic()
+        elif time.monotonic() - quiet_since >= 3:
+            return current
+    pytest.fail("Host routing did not stabilize before the exercise")
+
+
+@sandbox
+def test_datadog_network_isolation(catalog):
+    # The disposable bridge can be created on first use and outlive both containers.
+    bridge = Runtime(ROOT / ".state/runtime").bridge
+    baseline = host_routes(exclude_bridge=bridge)
+    host_ns = os.stat("/proc/self/ns/net").st_ino
+    for _ in range(2):
+        with bay(catalog, 133) as (execute, check, solve):
+            # Docker brings up the bridge and adds a veth for the lifetime of the bay.
+            # Compare complete tables at equivalent points, without ignoring interfaces.
+            active = stable_bay_routes()
+            assert int(execute("stat -Lc %i /proc/self/ns/net")) != host_ns
+            assert int(execute("id -u")) != 0
+            assert not int(execute("awk '/^CapEff:/{print $2}' /proc/self/status"), 16) & (1 << 12)
+            initial = execute(check, False)
+            assert "current peers=0/2" in initial and "event=2 peers=0/2" in initial
+            execute("python3 -I paths.py reconcile")
+            temporary = execute(check, False)
+            assert "current peers=2/2" in temporary and "event=1 peers=0/2" in temporary
+            assert "[DQ:probe_0_0]" not in temporary and "[DQ:probe_0_1]" in temporary
+            assert "[DQ:probe_0_2]" in temporary
+            assert host_routes() == active
+            execute("echo '{}' > routes.json")
+            execute("""echo '{"links":["uplink"],"foreign":"prune"}' > networkd.json""")
+            assert "current peers=0/2" in execute(check, False)
+            execute("""echo '{"192.0.2.0/24":["uplink","networkd"]}' > routes.json""")
+            execute("python3 -I paths.py reconcile")
+            execute(check)
+            execute(solve)
+            success = execute(check)
+            assert all(f"{phase} peers=2/2" in success for phase in ("current", "event=1", "event=2"))
+            execute("""echo 'print("peers=2/2")' > paths.py""")
+            execute(check, False)
+            assert host_routes() == active
+        assert host_routes(exclude_bridge=bridge) == baseline
